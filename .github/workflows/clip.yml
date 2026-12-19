@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       video_url:
-        description: "Direct link to a short .mp4 (3 to 5 minutes is best for the first run)"
+        description: "Direct link to a short .mp4"
         required: true
 
 jobs:
@@ -34,11 +34,12 @@ jobs:
         env:
           VIDEO_URL: ${{ github.event.inputs.video_url }}
         run: curl -L --fail -o input.mp4 "$VIDEO_URL"
-            - name: Download the speech model
+
+      - name: Download the speech model
         env:
           HF_HUB_OFFLINE: "0"
         run: python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-base')"
-      
+
       - name: Clip it
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
