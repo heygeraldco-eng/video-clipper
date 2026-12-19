@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       video_url:
-        description: "Direct link to a short .mp4"
+        description: "Google Drive share link, or a direct link to an .mp4"
         required: true
 
 jobs:
@@ -33,17 +33,25 @@ jobs:
       - name: Download the video
         env:
           VIDEO_URL: ${{ github.event.inputs.video_url }}
-        run: curl -L --fail -o input.mp4 "$VIDEO_URL"
+        run: |
+          if echo "$VIDEO_URL" | grep -q "drive.google.com"; then
+            pip install -q gdown
+            gdown --fuzzy "$VIDEO_URL" -O input.mp4
+          else
+            curl -L --fail -o input.mp4 "$VIDEO_URL"
+          fi
+          ls -lh input.mp4
+          ffprobe -v error -show_entries format=duration,size -of default=nw=1 input.mp4 || { echo "The download is not a video file. Check the sharing setting."; exit 1; }
 
       - name: Download the speech model
         env:
           HF_HUB_OFFLINE: "0"
-        run: python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-base')"
+        run: python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-small')"
 
       - name: Clip it
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          WHISPER_MODEL: base
+          WHISPER_MODEL: small
           WHISPER_DEVICE: cpu
           WHISPER_COMPUTE: int8
           HF_HUB_OFFLINE: "0"
@@ -55,4 +63,5 @@ jobs:
         with:
           name: clips
           path: output/
+          retention-days: 3
           if-no-files-found: warn
