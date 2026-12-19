@@ -34,13 +34,18 @@ jobs:
         env:
           VIDEO_URL: ${{ github.event.inputs.video_url }}
         run: curl -L --fail -o input.mp4 "$VIDEO_URL"
-
+            - name: Download the speech model
+        env:
+          HF_HUB_OFFLINE: "0"
+        run: python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-base')"
+      
       - name: Clip it
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           WHISPER_MODEL: base
           WHISPER_DEVICE: cpu
           WHISPER_COMPUTE: int8
+          HF_HUB_OFFLINE: "0"
         run: python main.py --input input.mp4 --output output/ --format vertical
 
       - name: Save the clips
