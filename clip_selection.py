@@ -454,31 +454,123 @@ def dedupe_overlapping(shorts, ratio=0.25):
     return [c for _, c in sorted(kept, key=lambda p: p[0])]
 
 
+# --- sentence-aware cut points ----------------------------------------------
+# Gemini proposes a start and end, and snap_clip_to_words used to move each to
+# the nearest WORD (plus a sliver of the silence around it). That stops a cut
+# landing inside a word, but not inside a sentence: measured 19-dec-2026 on a
+# 14-minute talking-head video, five of six clips opened or closed mid-sentence
+# ("...that you've been needing to hear", "...I'm that say say"), one closed on
+# the speaker's own plug ("...help me reach more people by supporting my
+# ministry"). On 500 random windows over that transcript only 9% of clips had
+# both edges on a sentence boundary; with the snap below, 75%.
+
+_SENTENCE_END = (".", "?", "!", "\u2026")
+
+
+def _ends_sentence(text):
+    """Whether a word's text finishes a sentence (a closing quote or bracket
+    after the punctuation does not hide it)."""
+    t = str(text or "").strip().rstrip("\"'\u201d\u2019)]}")
+    return t.endswith(_SENTENCE_END)
+
+
+def _sentence_edges(words, pause=None):
+    """``(starts, ends)`` of the sentences in ``words``.
+
+    ``starts`` are times a sentence begins; ``ends`` are ``(time, n_words)``
+    for each sentence that finishes there. With ``pause=None`` the boundaries
+    are the punctuation Whisper wrote. With ``pause=x`` they are silences of
+    ``x`` seconds or more after a word that has no punctuation: Whisper drops
+    punctuation in fast or run-on speech, and a pause is the next best sign a
+    thought has ended. The two are kept apart because a pause inside a
+    sentence ("...to say God, <pause> you are so good") is a false boundary,
+    so punctuation is always tried first.
+    """
+    n = len(words)
+    if not n:
+        return [], []
+    starts = [float(words[0].get("s", 0))]
+    ends = []
+    count = 0
+    for i, w in enumerate(words):
+        count += 1
+        last = i == n - 1
+        text_end = _ends_sentence(w.get("w"))
+        gap = 0.0 if last else float(words[i + 1].get("s", 0)) - float(w.get("e", 0))
+        pause_end = pause is not None and not text_end and gap >= pause
+        if (pause is None and text_end) or pause_end:
+            ends.append((float(w.get("e", 0)), count))
+            if not last:
+                starts.append(float(words[i + 1].get("s", 0)))
+        if text_end or pause_end:
+            count = 0
+    return starts, ends
+
+
 def snap_clip_to_words(start, end, words, video_duration,
                        min_duration=15.0, max_duration=60.0,
-                       search_window=1.5, max_lead=0.35, max_tail=0.45):
+                       search_window=1.5, max_lead=0.35, max_tail=0.45,
+                       sentence_window=6.0, max_extend=2.0, min_last_words=5):
     """
-    Snap Gemini-proposed clip boundaries onto real word boundaries plus a bit
-    of the surrounding silence. LLMs are bad at millisecond arithmetic; the
+    Snap Gemini-proposed clip boundaries onto real sentence boundaries, plus a
+    bit of the surrounding silence. LLMs are bad at millisecond arithmetic; the
     word-level timestamps are ground truth, so cuts land in pauses instead of
-    mid-word.
+    mid-word, and the punctuation Whisper wrote says where a sentence stops.
 
     words: [{'w','s','e'}, ...] for the whole video, sorted by start.
     Returns (start, end); falls back to the input if no words are nearby or
     snapping cannot satisfy the duration bounds.
+
+    START: the nearest sentence start within ``sentence_window`` seconds (the
+    earlier one on a tie), so the clip opens on the first word of a thought.
+
+    END, in order of preference: a sentence end within ``sentence_window``
+    seconds BEFORE the proposed end or up to ``max_extend`` after it (finish
+    by trimming back; the model's end is usually already past its payoff, and
+    running on is how a clip ends up inside the speaker's plug), and only then
+    one further ahead. A closing sentence shorter than ``min_last_words``
+    ("Okay.", "I'm sorry, what?") is passed over when another candidate
+    exists. Punctuation boundaries are tried before long pauses, and long
+    pauses before short ones.
+
+    When no sentence boundary is in reach it behaves as it always did: the
+    nearest word within ``search_window``. ``CLIP_SENTENCE_SNAP=0`` switches
+    the sentence step off entirely.
     """
+    import os
+
     original = (round(float(start), 3), round(float(end), 3))
     if not words:
         return original
 
     starts = [float(w.get("s", 0)) for w in words]
     ends = [float(w.get("e", 0)) for w in words]
+    proposed_start, proposed_end = float(start), float(end)
 
-    # START: snap to the nearest word start, then lead into the silence before it.
-    new_start = float(start)
-    candidates = [s for s in starts if abs(s - new_start) <= search_window]
-    if candidates:
-        word_start = min(candidates, key=lambda s: abs(s - new_start))
+    if os.environ.get("CLIP_SENTENCE_SNAP", "1").strip() == "0":
+        sources = []
+    else:
+        # Best boundary source first: punctuation, long pauses, short pauses.
+        sources = [_sentence_edges(words, None),
+                   _sentence_edges(words, 1.0),
+                   _sentence_edges(words, 0.5)]
+
+    # START: nearest sentence start, else the nearest word start; then lead
+    # into the silence before it.
+    word_start = None
+    for sentence_starts, _ in sources:
+        near = [s for s in sentence_starts
+                if abs(s - proposed_start) <= sentence_window]
+        if near:
+            word_start = min(near, key=lambda s: (abs(s - proposed_start), s))
+            break
+    if word_start is None:
+        candidates = [s for s in starts if abs(s - proposed_start) <= search_window]
+        if candidates:
+            word_start = min(candidates, key=lambda s: abs(s - proposed_start))
+    new_start = proposed_start
+    anchor = proposed_start
+    if word_start is not None:
         prev_ends = [e for e in ends if e <= word_start]
         if prev_ends:
             gap = max(0.0, word_start - max(prev_ends))
@@ -486,12 +578,40 @@ def snap_clip_to_words(start, end, words, video_duration,
         else:
             lead = max_lead
         new_start = max(0.0, word_start - lead)
+        anchor = word_start
 
-    # END: snap to the nearest word end, then trail into the silence after it.
-    new_end = float(end)
-    candidates = [e for e in ends if abs(e - new_end) <= search_window]
-    if candidates:
-        word_end = min(candidates, key=lambda e: abs(e - new_end))
+    # END: a finished sentence, trimming back before running on.
+    def usable(sentence_ends):
+        ok = [(e, n) for e, n in sentence_ends
+              if min_duration <= e - anchor <= max_duration]
+        return [item for item in ok if item[1] >= min_last_words] or ok
+
+    def trim_or_hold(sentence_ends):
+        near = [e for e, _ in usable(sentence_ends)
+                if proposed_end - sentence_window <= e <= proposed_end + max_extend]
+        return min(near, key=lambda e: abs(e - proposed_end)) if near else None
+
+    def extend(sentence_ends):
+        near = [e for e, _ in usable(sentence_ends)
+                if proposed_end + max_extend < e <= proposed_end + sentence_window]
+        return min(near, key=lambda e: e - proposed_end) if near else None
+
+    word_end = None
+    for _, sentence_ends in sources:
+        word_end = trim_or_hold(sentence_ends)
+        if word_end is not None:
+            break
+    if word_end is None:
+        for _, sentence_ends in sources:
+            word_end = extend(sentence_ends)
+            if word_end is not None:
+                break
+    if word_end is None:
+        candidates = [e for e in ends if abs(e - proposed_end) <= search_window]
+        if candidates:
+            word_end = min(candidates, key=lambda e: abs(e - proposed_end))
+    new_end = proposed_end
+    if word_end is not None:
         next_starts = [s for s in starts if s >= word_end]
         if next_starts:
             gap = max(0.0, min(next_starts) - word_end)

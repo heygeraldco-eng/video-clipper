@@ -315,6 +315,13 @@ CLIP RULES:
   A brilliant moment that needs the previous five minutes is not a clip.
   Fix this by moving the START earlier, never by cutting the ending short: a
   clip that loses its payoff to gain context has traded down.
+- COMPLETE SENTENCES: open on the first word of a sentence and close on the
+  last word of a sentence, never in the middle of one. Close on the payoff itself
+  (the line that answers the setup), not on the lead-in to it, and not on a
+  stumble or trailing aside ("I'm sorry, what?", "so anyway"). Leave out the
+  speaker's own plugs and calls to action (a link, a product, a program, a
+  course, donations, "subscribe", "link in the description"): end the clip
+  before one starts, or skip the clip.
 - HOW MANY: return {min_clips} to {max_clips} clips. Work through EVERY candidate
   window — they were already scored as the best moments in the video, so a window
   that yields nothing should be the exception, not the norm. Two or three clips
