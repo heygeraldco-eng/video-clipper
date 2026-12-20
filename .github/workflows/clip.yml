@@ -7,13 +7,21 @@ on:
         description: "Google Drive share link, or a direct link to an .mp4 (Dropbox: end it with dl=1)"
         required: true
       add_hooks:
-        description: "Burn the hook text onto each clip"
+        description: "Burn the hook text onto each clip (drawn in the same pass as the captions)"
         type: boolean
         default: true
       keep_clean_copies:
         description: "Also keep the clean (no captions) copy of each clip. Doubles the download size."
         type: boolean
         default: false
+      x264_preset:
+        description: "Encoder speed. veryfast = about 2x quicker, same quality setting (crf 18), slightly bigger files. medium = the old slower setting."
+        type: string
+        default: "veryfast"
+      gemini_model:
+        description: "Optional: model that picks the clips (blank = gemini-3.1-flash-lite). To compare picks, try gemini-3.5-flash."
+        type: string
+        default: ""
 
 jobs:
   clip:
@@ -51,6 +59,12 @@ jobs:
           ls -lh input.mp4
           ffprobe -v error -show_entries format=duration,size -of default=nw=1 input.mp4 || { echo "The download is not a video file. Check the sharing setting."; exit 1; }
 
+      - name: Remember the speech model between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-faster-whisper-small-v1
+
       - name: Download the speech model
         env:
           HF_HUB_OFFLINE: "0"
@@ -63,19 +77,23 @@ jobs:
           WHISPER_DEVICE: cpu
           WHISPER_COMPUTE: int8
           HF_HUB_OFFLINE: "0"
-        run: python main.py --input input.mp4 --output output/ --format vertical
-
-      - name: Add hook text
-        if: ${{ inputs.add_hooks }}
-        continue-on-error: true
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          HF_HUB_OFFLINE: "0"
-        run: python apply_hooks.py --output output/
+          AUTO_HOOK: ${{ inputs.add_hooks && '1' || '0' }}
+          AUTO_HOOK_SECONDS: "4"
+          PRESET_IN: ${{ inputs.x264_preset }}
+          MODEL_IN: ${{ inputs.gemini_model }}
+        run: |
+          if [ -n "$PRESET_IN" ]; then export X264_PRESET="$PRESET_IN"; fi
+          if [ -n "$MODEL_IN" ]; then export GEMINI_MODEL="$MODEL_IN"; fi
+          echo "AUTO_HOOK=$AUTO_HOOK  X264_PRESET=${X264_PRESET:-default}  GEMINI_MODEL=${GEMINI_MODEL:-default}"
+          python main.py --input input.mp4 --output output/ --format vertical
 
       - name: Trim the download
         if: ${{ !inputs.keep_clean_copies }}
         run: rm -f output/input_clip_*.mp4
+
+      - name: What was made
+        if: always()
+        run: ls -lh output/ | head -50
 
       - name: Save the clips
         if: always()
