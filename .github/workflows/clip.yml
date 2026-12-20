@@ -68,6 +68,9 @@ jobs:
       - name: Add hook text
         if: ${{ inputs.add_hooks }}
         continue-on-error: true
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          HF_HUB_OFFLINE: "0"
         run: python apply_hooks.py --output output/
 
       - name: Trim the download
