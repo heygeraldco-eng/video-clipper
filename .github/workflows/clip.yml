@@ -4,13 +4,21 @@ on:
   workflow_dispatch:
     inputs:
       video_url:
-        description: "Google Drive share link, or a direct link to an .mp4"
+        description: "Google Drive share link, or a direct link to an .mp4 (Dropbox: end it with dl=1)"
         required: true
+      add_hooks:
+        description: "Burn the hook text onto each clip"
+        type: boolean
+        default: true
+      keep_clean_copies:
+        description: "Also keep the clean (no captions) copy of each clip. Doubles the download size."
+        type: boolean
+        default: false
 
 jobs:
   clip:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
 
@@ -56,6 +64,15 @@ jobs:
           WHISPER_COMPUTE: int8
           HF_HUB_OFFLINE: "0"
         run: python main.py --input input.mp4 --output output/ --format vertical
+
+      - name: Add hook text
+        if: ${{ inputs.add_hooks }}
+        continue-on-error: true
+        run: python apply_hooks.py --output output/
+
+      - name: Trim the download
+        if: ${{ !inputs.keep_clean_copies }}
+        run: rm -f output/input_clip_*.mp4
 
       - name: Save the clips
         if: always()
