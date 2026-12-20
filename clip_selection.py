@@ -510,7 +510,8 @@ def _sentence_edges(words, pause=None):
 def snap_clip_to_words(start, end, words, video_duration,
                        min_duration=15.0, max_duration=60.0,
                        search_window=1.5, max_lead=0.35, max_tail=0.45,
-                       sentence_window=6.0, max_extend=2.0, min_last_words=5):
+                       sentence_window=6.0, max_extend=2.0, min_last_words=5,
+                       lead_back=3.0):
     """
     Snap Gemini-proposed clip boundaries onto real sentence boundaries, plus a
     bit of the surrounding silence. LLMs are bad at millisecond arithmetic; the
@@ -521,8 +522,10 @@ def snap_clip_to_words(start, end, words, video_duration,
     Returns (start, end); falls back to the input if no words are nearby or
     snapping cannot satisfy the duration bounds.
 
-    START: the nearest sentence start within ``sentence_window`` seconds (the
-    earlier one on a tie), so the clip opens on the first word of a thought.
+    START: the beginning of the sentence the proposed start falls in when that
+    is within ``lead_back`` seconds earlier (so the first words of the line are
+    kept), else the nearest sentence start within ``sentence_window`` seconds,
+    so the clip opens on the first word of a thought.
 
     END, in order of preference: a sentence end within ``sentence_window``
     seconds BEFORE the proposed end or up to ``max_extend`` after it (finish
@@ -562,7 +565,14 @@ def snap_clip_to_words(start, end, words, video_duration,
         near = [s for s in sentence_starts
                 if abs(s - proposed_start) <= sentence_window]
         if near:
-            word_start = min(near, key=lambda s: (abs(s - proposed_start), s))
+            # A proposed start inside a sentence that began a moment earlier keeps
+            # that whole sentence: dropping its first words loses the line the
+            # clip (and its hook) is built on. Otherwise the nearest start wins.
+            inside = [s for s in near if proposed_start - lead_back <= s <= proposed_start]
+            if inside:
+                word_start = max(inside)
+            else:
+                word_start = min(near, key=lambda s: (abs(s - proposed_start), s))
             break
     if word_start is None:
         candidates = [s for s in starts if abs(s - proposed_start) <= search_window]
