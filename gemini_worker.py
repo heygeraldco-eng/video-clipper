@@ -322,6 +322,10 @@ CLIP RULES:
   speaker's own plugs and calls to action (a link, a product, a program, a
   course, donations, "subscribe", "link in the description"): end the clip
   before one starts, or skip the clip.
+- HOOK AND TITLE FROM INSIDE THE CLIP: write viral_hook_text and the title from
+  words spoken between this clip's own start and end, never from a line that
+  comes before or after it. If the best line is outside the window, widen the
+  window to include it or choose a different line.
 - HOW MANY: return {min_clips} to {max_clips} clips. Work through EVERY candidate
   window — they were already scored as the best moments in the video, so a window
   that yields nothing should be the exception, not the norm. Two or three clips

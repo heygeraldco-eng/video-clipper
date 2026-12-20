@@ -14,8 +14,56 @@ import argparse
 import glob
 import json
 import os
+import re
 import shutil
 import sys
+
+
+_STOP = set("""a an and are as at be but by for from had has have he her his how i if in is it its
+me my of on or our out she so that the their them then there they this to too up us was we were what when
+which who will with would you your yours just like not no yes oh yeah well all can could do does did get got
+going gonna into more some than very about because been being here now one two i'm i'll i've i'd it's
+that's you're we're they're he's she's there's here's what's don't doesn't didn't can't won't isn't aren't
+wasn't weren't let's you'll we'll they'll you've we've they've""".split())
+
+
+def _content_words(text):
+    """Lower-case words that carry meaning (numbers such as 10.72 included)."""
+    found = re.findall(r"[a-z0-9][a-z0-9.'\-]*", str(text).lower())
+    words = set()
+    for w in found:
+        w = w.rstrip(".'-")
+        if w.endswith("'s"):
+            w = w[:-2]
+        if w and w not in _STOP and (len(w) > 2 or w.isdigit()):
+            words.add(w)
+    return words
+
+
+def is_grounded(text, clip_text, threshold=0.5):
+    """True when most of the meaningful words in ``text`` are spoken in the clip.
+
+    The moment picker writes the hook and title from a window that is wider than
+    the clip it ends up cutting, so a hook can quote a line from just outside it
+    (19-dec-2026: three of six hooks did). Burning that on screen promises
+    something the viewer never hears."""
+    wanted = _content_words(text)
+    if not wanted:
+        return False
+    heard = _content_words(clip_text)
+    return len(wanted & heard) / len(wanted) >= threshold
+
+
+def pick_hook_text(short, transcript, threshold=0.5):
+    """The hook text to show for this clip, or None when nothing fits it."""
+    from hook_grounding import clip_words
+
+    spoken = clip_words(transcript, float(short.get("start", 0)), float(short.get("end", 0)))
+    for key in ("viral_hook_text", "video_title_for_youtube_short"):
+        text = str(short.get(key) or "").strip()
+        if text and is_grounded(text, spoken, threshold):
+            return text, key
+    return None, None
 
 
 def clip_file(output_dir, number):
@@ -33,19 +81,33 @@ def main(argv=None):
     parser.add_argument("--style", default="pill", help="hook look (pill, classic, dark, yellow, red, outline, outline_yellow)")
     parser.add_argument("--seconds", type=float, default=4.0, help="how long the hook stays on screen")
     parser.add_argument("--position", default="auto", help="auto, top, center or bottom")
+    parser.add_argument("--dry-run", action="store_true", help="only report which hook each clip would get")
+    parser.add_argument("--any-text", action="store_true", help="burn the hook even if the clip never says it")
     args = parser.parse_args(argv)
 
     from hooks import add_hook_to_video
 
     with open(os.path.join(args.output, "input_metadata.json"), encoding="utf-8") as f:
-        shorts = json.load(f).get("shorts", [])
+        meta = json.load(f)
+    shorts = meta.get("shorts", [])
+    transcript = meta.get("transcript") or {}
 
     done = failed = 0
     for number, short in enumerate(shorts, 1):
         text = str(short.get("viral_hook_text") or "").strip()
         path = clip_file(args.output, number)
-        if not text or not path:
+        if args.any_text:
+            source = "viral_hook_text"
+        else:
+            text, source = pick_hook_text(short, transcript)
+            if not text and str(short.get("viral_hook_text") or "").strip():
+                print(f"⏭️  Clip {number}: hook '{short.get('viral_hook_text')}' is not said in this clip, skipped")
+                continue
+        if not text or (not path and not args.dry_run):
             print(f"⏭️  Clip {number}: nothing to do ({'no hook text' if not text else 'no clip file'})")
+            continue
+        if args.dry_run:
+            print(f"🔎 Clip {number}: would show '{text}' (from {source})")
             continue
         hooked = os.path.join(args.output, f".hooked_{os.path.basename(path)}")
         try:
