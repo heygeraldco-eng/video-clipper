@@ -48,6 +48,7 @@ from clip_selection import (build_transcript_windows, clip_count_targets,
                             score_batches, shortlist_target,
                             snap_clip_to_words, trim_to_best,
                             vision_segments)
+import clip_polish
 from ffmpeg_utils import (video_encode_args, audio_encode_args, cut_clip, QUALITY,
                           QUALITY_FAST, METADATA_SCRUB)
 from dotenv import load_dotenv
@@ -3425,9 +3426,20 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             # measured (distance to the nearest word before the snap; p90 was
             # 0.4-0.5 s on 8 talks, 21-sep-2026, so the snap reaches it).
             s["proposed"] = [s.get("start", 0), s.get("end", 0)]
-            ns, ne = snap_clip_to_words(s.get("start", 0), s.get("end", 0), words, video_duration,
-                                        min_duration=min_secs, max_duration=max_secs)
-            s["start"], s["end"] = ns, ne
+            try:
+                # Hook-aware: widen the proposal to hold the hook's own sentence,
+                # snap to sentence edges, then fix a fragment/lead-in ending.
+                # clip_polish.py; CLIP_POLISH=0 gives the plain snap below.
+                notes = clip_polish.finalize_clip(s, words, video_duration, min_secs, max_secs,
+                                                  snap=snap_clip_to_words)
+                for note in notes:
+                    print(f"   \u2702\ufe0f {s.get('video_title_for_youtube_short', 'clip')[:40]!r}: {note}")
+            except Exception as e:
+                print(f"   \u26a0\ufe0f Edge refinement skipped ({type(e).__name__}: {e}); using the plain snap.")
+                s["start"], s["end"] = s["proposed"]
+                ns, ne = snap_clip_to_words(s.get("start", 0), s.get("end", 0), words, video_duration,
+                                            min_duration=min_secs, max_duration=max_secs)
+                s["start"], s["end"] = ns, ne
         deduped = dedupe_overlapping(shorts)
         if len(deduped) < len(shorts):
             print(f"   Dropped {len(shorts) - len(deduped)} clip(s) overlapping a "
@@ -4138,6 +4150,14 @@ if __name__ == '__main__':
                 "Clip detection failed — the AI model did not return usable clips for this video.")
         else:
             print(f"🔥 Found {len(clips_data['shorts'])} clips!")
+
+            if transcript is not None and os.environ.get("CLIP_POLISH", "1").strip() != "0":
+                # The hook shown on screen (AUTO_HOOK=1 draws it in the caption pass)
+                # must be said in the finished clip: clip_polish.choose_hooks.
+                try:
+                    clip_polish.choose_hooks(clips_data['shorts'], transcript)
+                except Exception as e:
+                    print(f"⚠️ Hook check skipped ({type(e).__name__}: {e}); keeping the picker's hooks.")
 
             if light_mode:
                 if light_remote:
