@@ -53,7 +53,10 @@ jobs:
         env:
           VIDEO_URL: ${{ github.event.inputs.video_url }}
         run: |
-          if echo "$VIDEO_URL" | grep -q "drive.google.com"; then
+          if [[ "$VIDEO_URL" == b2:sources/* ]]; then
+            # Uploaded from the dashboard straight into the bucket
+            aws s3 cp "s3://$BUCKET/${VIDEO_URL#b2:}" input.mp4 --endpoint-url "$ENDPOINT"
+          elif echo "$VIDEO_URL" | grep -q "drive.google.com"; then
             pip install -q gdown
             gdown --fuzzy "$VIDEO_URL" -O input.mp4
           else
