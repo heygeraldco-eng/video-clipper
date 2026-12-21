@@ -148,6 +148,16 @@ async function api(request, env, url) {
     return json({ edit: await readJson(env, key) });
   }
 
+  if (path === '/assets' && method === 'POST') {
+    const body = await request.text();
+    if (body.length > 8000000 || !body.startsWith('{"data":"data:image/png;base64,')) return fail(400, 'Image is too large or not supported');
+    const id = String(Date.now());
+    const r = await fetch(await presign(env, 'PUT', `assets/${id}.json`), { method: 'PUT', body });
+    return r.ok ? json({ id }) : fail(502, `Storage said ${r.status}`);
+  }
+  const as = /^\/assets\/(\d+)$/.exec(path);
+  if (as && method === 'GET') return json(await readJson(env, `assets/${as[1]}.json`));
+
   if (path === '/exports' && method === 'POST') {
     const { job, clip, start, end, durations } = await request.json().catch(() => ({}));
     if (!/^\d{8}-\d{6}-\d+$/.test(job) || !/^clip_\d+$/.test(clip) || !(start >= 0 && end > start) ||

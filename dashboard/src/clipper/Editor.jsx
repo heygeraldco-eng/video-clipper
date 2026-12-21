@@ -32,7 +32,7 @@ function groups(words) {
 // name: [box colour (null = outlined text), text colour]
 const HOOKS = { white: ['#fff', '#111'], black: ['#111', '#fff'], yellow: ['#ffe600', '#111'], red: ['#e11d48', '#fff'], outline: [null, '#fff'] }
 
-function draw(ctx, t, s, caps) {
+function draw(ctx, t, s, caps, imgs) {
   ctx.clearRect(0, 0, W, H)
   ctx.textBaseline = 'middle'
   ctx.textAlign = 'left'
@@ -50,6 +50,20 @@ function draw(ctx, t, s, caps) {
         x += ctx.measureText(w.word + ' ').width
       }
     })
+  }
+  for (const it of s.items) {
+    if (t < it.from - s.start || t >= it.to - s.start) continue
+    ctx.save()
+    ctx.translate((W * it.x) / 100, (H * it.y) / 100)
+    ctx.rotate((it.rot * Math.PI) / 180)
+    const img = imgs[it.asset]
+    if (it.type === 'image') {
+      if (img?.complete && img.width) { const w = (W * it.size) / 100, h = (w * img.height) / img.width; ctx.drawImage(img, -w / 2, -h / 2, w, h) }
+    } else {
+      ctx.translate(-W / 2, 0)
+      text(it.text.split(/\s+/).map((word) => ({ word })), it.size, 0, () => HOOKS[it.style][1], HOOKS[it.style][0])
+    }
+    ctx.restore()
   }
   if (s.hook.trim() && t >= s.hookStart && t < s.hookStart + s.hookSecs) {
     text(s.hook.trim().split(/\s+/).map((word) => ({ word })), s.hookSize, H * s.hookY / 100, () => HOOKS[s.hookStyle][1], HOOKS[s.hookStyle][0])
@@ -81,7 +95,7 @@ const clamp = (v, a, b) => Math.round(Math.min(Math.max(v, a), b) * 10) / 10
 export default function Editor({ jobId, clip }) {
   const video = useRef(null)
   const canvas = useRef(null)
-  const [s, setS] = useState({ start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0, hookStyle: 'white',
+  const [s, setS] = useState({ start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0, hookStyle: 'white', items: [],
     subs: true, y: 70, size: 76, colour: '#ffe600', font: 'Montserrat' })
   const [words, setWords] = useState(clip.words || [])
   const [status, setStatus] = useState('')
@@ -153,6 +167,64 @@ export default function Editor({ jobId, clip }) {
   const captions = () => groups(words.map((w, n) => ({ ...w, n })).filter((w) => w.end > s.start && w.start < s.end && w.word.trim())
     .map((w) => ({ ...w, word: w.word.trim(), start: Math.max(0, w.start - s.start), end: Math.min(w.end, s.end) - s.start })))
 
+  const imgs = useRef({})
+  const [picked, setPicked] = useState(null)
+  const item = s.items.find((it) => it.id === picked)
+  const editItem = (id, change) => setS((p) => ({ ...p, items: p.items.map((it) => (it.id === id ? { ...it, ...change } : it)) }))
+  const addItem = (extra) => {
+    const at = video.current.currentTime
+    const from = clamp(at >= s.start && at < s.end - 0.5 ? at : s.start, 0, total)
+    const it = { id: `${Date.now()}`, x: 50, y: 45, rot: 0, from, to: clamp(from + 3, 0, s.end), ...extra }
+    setS((p) => ({ ...p, items: [...p.items, it] })); setPicked(it.id)
+  }
+  // Images are stored once in the bucket and passed through the Worker, so the canvas can export them.
+  const loadImage = (id) => {
+    if (imgs.current[id]) return imgs.current[id].ready
+    const img = new Image()
+    imgs.current[id] = img
+    img.ready = api(`/assets/${id}`).then(({ data }) => { img.src = data; return img.decode() })
+    img.ready.catch(() => { delete imgs.current[id] })
+    return img.ready
+  }
+  useEffect(() => { s.items.forEach((it) => it.asset && loadImage(it.asset).catch(() => setStatus('An image did not load.'))) }, [s.items])
+  const addImage = async (ev) => {
+    const file = ev.target.files[0]
+    ev.target.value = ''
+    if (!file) return
+    try {
+      setStatus('Adding image')
+      const bmp = await createImageBitmap(file)
+      const k = Math.min(1, 1080 / Math.max(bmp.width, bmp.height))
+      const c = Object.assign(document.createElement('canvas'), { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) })
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height)
+      const { id } = await api('/assets', 'POST', { data: c.toDataURL('image/png') })
+      addItem({ type: 'image', asset: id, size: 40 }); setStatus('')
+    } catch (err) { setStatus(`Image not added: ${err.message}`) }
+  }
+  // Press on a text or image to drag it; press anywhere else to play or pause.
+  const press = (ev) => {
+    const r = canvas.current.getBoundingClientRect(), v = video.current
+    const px = ((ev.clientX - r.left) / r.width) * W, py = ((ev.clientY - r.top) / r.height) * H
+    const hit = [...s.items].reverse().find((it) => {
+      if (v.currentTime < it.from || v.currentTime >= it.to) return false
+      const img = imgs.current[it.asset]
+      const w = it.type === 'image' ? (W * it.size) / 100 : Math.min(W - 140, it.text.length * it.size * 0.6)
+      const h = it.type === 'image' ? (w * (img?.height || 1)) / (img?.width || 1) : it.size * 1.5
+      return Math.abs(px - (W * it.x) / 100) < w / 2 && Math.abs(py - (H * it.y) / 100) < h / 2
+    })
+    if (!hit) { if (v.paused) v.play(); else v.pause(); return }
+    setPicked(hit.id); v.pause()
+    const x = ev.clientX, y = ev.clientY
+    const move = (m) => editItem(hit.id, { x: clamp(hit.x + ((m.clientX - x) / r.width) * 100, 0, 100), y: clamp(hit.y + ((m.clientY - y) / r.height) * 100, 0, 100) })
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up)
+  }
+  const dragItem = (it) => (part, d, a, b) => {
+    if (part === 'from') editItem(it.id, { from: clamp(a + d, 0, b - 0.3) })
+    else if (part === 'to') editItem(it.id, { to: clamp(b + d, a + 0.3, total) })
+    else { const from = clamp(a + d, 0, total - (b - a)); editItem(it.id, { from, to: from + b - a }) }
+  }
+
   const editWord = (n, change) => setWords((p) => p.map((w, i) => (i === n ? { ...w, ...change } : w)))
   // Move a whole line, or set where it starts or ends. `words` is as it was when the drag began.
   const retime = (g, part, d) => {
@@ -181,7 +253,7 @@ export default function Editor({ jobId, clip }) {
       if (v && canvas.current) {
         if (!v.paused && v.currentTime >= s.end) { v.pause(); v.currentTime = s.start }
         playhead.current.style.left = `${(v.currentTime / total) * 100}%`
-        draw(canvas.current.getContext('2d'), Math.max(0, v.currentTime - s.start), s, caps)
+        draw(canvas.current.getContext('2d'), Math.max(0, v.currentTime - s.start), s, caps, imgs.current)
       }
       frame = requestAnimationFrame(loop)
     }
@@ -195,9 +267,10 @@ export default function Editor({ jobId, clip }) {
       setStatus('Preparing')
       await document.fonts.load(font(s.font, 70))
       if (!document.fonts.check(font(s.font, 70))) throw new Error('The font did not load. Try again.')
+      await Promise.all(s.items.filter((it) => it.asset).map((it) => loadImage(it.asset)))
       const caps = captions()
       const length = s.end - s.start
-      const marks = [...new Set([0, length, s.hookStart, s.hookStart + s.hookSecs, ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
+      const marks = [...new Set([0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
         .filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
       const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
       const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations })
@@ -207,7 +280,7 @@ export default function Editor({ jobId, clip }) {
         const c = Object.assign(document.createElement('canvas'), { width: W, height: H })
         while (next < durations.length) {
           const i = next++
-          draw(c.getContext('2d'), marks[i] + durations[i] / 2, s, caps)
+          draw(c.getContext('2d'), marks[i] + durations[i] / 2, s, caps, imgs.current)
           await upload(job.frames[i], await new Promise((r) => c.toBlob(r, 'image/png')), () => {})
           setStatus(`Uploading overlay ${++sent}/${durations.length}`)
         }
@@ -252,14 +325,35 @@ export default function Editor({ jobId, clip }) {
         <div className="space-y-2 text-center">
           <div className="relative mx-auto aspect-[9/16] h-[55vh] bg-black">
             <video ref={video} src={clip.video} playsInline className="absolute inset-0 w-full h-full"
-              onLoadedMetadata={(ev) => { ev.target.currentTime = s.start }}
-              onClick={(ev) => (ev.target.paused ? ev.target.play() : ev.target.pause())} />
-            <canvas ref={canvas} width={W} height={H} className="absolute inset-0 w-full h-full pointer-events-none" />
+              onLoadedMetadata={(ev) => { ev.target.currentTime = s.start }} />
+            <canvas ref={canvas} width={W} height={H} className="absolute inset-0 w-full h-full touch-none cursor-pointer" onPointerDown={press} />
           </div>
           <button type="button" className="btn-quiet" onClick={() => { const v = video.current; v.currentTime = s.start; v.play() }}>play from start</button>
           <span className="ml-2 text-xs text-muted">{length.toFixed(1)} s</span>
         </div>
         <div className="space-y-3 md:max-h-[62vh] md:overflow-y-auto">
+      <div className="flex gap-2">
+        <button type="button" className="btn-quiet" onClick={() => addItem({ type: 'text', text: 'your text', style: 'white', size: 70 })}>add text</button>
+        <label className="btn-quiet cursor-pointer">add image / sticker<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={addImage} /></label>
+      </div>
+      {item && (
+        <div className="card p-3 space-y-2">
+          {item.type === 'text' && <>
+            <input className="input-field" value={item.text} onChange={(ev) => editItem(item.id, { text: ev.target.value })} />
+            <select className="input-field" value={item.style} onChange={(ev) => editItem(item.id, { style: ev.target.value })} aria-label="text style">{Object.keys(HOOKS).map((k) => <option key={k}>{k}</option>)}</select>
+          </>}
+          {[['size', 'size', item.type === 'text' ? 30 : 5, item.type === 'text' ? 200 : 100], ['rotate', 'rot', -180, 180], ['left to right', 'x', 0, 100], ['top to bottom', 'y', 0, 100]].map(([label, k, min, max]) => (
+            <label key={k} className="block text-xs text-muted">{label}: {Math.round(item[k])}
+              <input type="range" className="w-full" min={min} max={max} value={item[k]} onChange={(ev) => editItem(item.id, { [k]: Number(ev.target.value) })} />
+            </label>
+          ))}
+          <div className="flex gap-2">
+            <button type="button" className="btn-quiet" onClick={() => addItem({ ...item, id: `${Date.now()}`, y: Math.min(100, item.y + 8), from: item.from, to: item.to })}>duplicate</button>
+            <button type="button" className="btn-quiet" onClick={() => setS((p) => ({ ...p, items: [...p.items.filter((it) => it.id !== item.id), item] }))}>bring to front</button>
+            <button type="button" className="btn-danger" onClick={() => setS((p) => ({ ...p, items: p.items.filter((it) => it.id !== item.id) }))}>delete</button>
+          </div>
+        </div>
+      )}
       <textarea className="input-field" rows={2} placeholder="hook (empty = none)" value={s.hook} onChange={set('hook')} />
       <div className="flex gap-3">
         <select className="input-field" value={s.hookStyle} onChange={set('hookStyle')} aria-label="hook style">{Object.keys(HOOKS).map((k) => <option key={k} value={k}>{k} hook</option>)}</select>
@@ -297,14 +391,19 @@ export default function Editor({ jobId, clip }) {
       </div>
       <label className="block text-xs text-muted">timeline zoom<input type="range" className="w-40 ml-2 align-middle" min={1} max={8} step={0.5} value={zoom} onChange={(ev) => setZoom(Number(ev.target.value))} /></label>
       <div className="card p-3 select-none overflow-x-auto">
-        <div className="space-y-2" style={{ width: `${zoom * 100}%` }}>
+        <div className="relative space-y-2" style={{ width: `${zoom * 100}%` }}>
         {track('video', <Bar from={s.start} to={s.end} total={total} label="clip" onDrag={dragTrim} />)}
         {track('subtitles', s.subs && captions().map((g) => (
           <Bar key={g[0].n} from={s.start + g[0].start} to={s.start + g[g.length - 1].end} total={total}
             label={g.map((w) => w.word).join(' ')} onDrag={(part, d) => retime(g, part, d)} />
         )))}
         {track('hook', s.hook.trim() && <Bar from={s.start + s.hookStart} to={s.start + Math.min(s.hookStart + s.hookSecs, length)} total={total} label={s.hook} onDrag={dragHook} />)}
-        <div className="flex gap-2"><span className="w-14 shrink-0" /><div className="relative h-2 grow"><span ref={playhead} className="absolute -top-28 h-28 w-0.5 bg-red-500 pointer-events-none" /></div></div>
+        {s.items.map((it) => (
+          <div key={it.id} onPointerDownCapture={() => setPicked(it.id)}>
+            {track(it.type, <Bar from={it.from} to={it.to} total={total} label={it.type === 'text' ? it.text : 'image'} onDrag={dragItem(it)} />)}
+          </div>
+        ))}
+        <div className="absolute top-0 bottom-0 left-16 right-0 !mt-0 pointer-events-none"><span ref={playhead} className="absolute inset-y-0 w-0.5 bg-red-500" /></div>
         </div>
       </div>
     </div>
