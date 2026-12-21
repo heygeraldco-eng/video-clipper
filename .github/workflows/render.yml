@@ -1,0 +1,39 @@
+name: Export clip
+run-name: Export ${{ inputs.export_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      job: { required: true }
+      clip: { required: true }
+      export_id: { required: true }
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.B2_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+      AWS_DEFAULT_REGION: eu-central-003
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      BUCKET: ${{ secrets.B2_BUCKET }}
+      ENDPOINT: ${{ secrets.B2_ENDPOINT }}
+      JOB: ${{ inputs.job }}
+      CLIP: ${{ inputs.clip }}
+      ID: ${{ inputs.export_id }}
+    steps:
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Fetch, render, upload
+        run: |
+          aws s3 cp "s3://$BUCKET/projects/$ID/" work --recursive --endpoint-url "$ENDPOINT"
+          aws s3 cp "s3://$BUCKET/jobs/$JOB/$CLIP/master.mp4" work/master.mp4 --endpoint-url "$ENDPOINT"
+          cd work
+          read -r START LENGTH < trim.txt
+          ffmpeg -v error -ss "$START" -i master.mp4 -f concat -i list.txt \
+            -filter_complex "[0:v][1:v]overlay=0:0:eof_action=repeat,format=yuv420p[v]" \
+            -map "[v]" -map "0:a?" -t "$LENGTH" -c:v libx264 -preset medium -crf 18 \
+            -c:a aac -b:a 192k -movflags +faststart out.mp4
+          aws s3 cp out.mp4 "s3://$BUCKET/exports/$JOB/$CLIP/$ID.mp4" --endpoint-url "$ENDPOINT"
