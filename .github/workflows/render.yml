@@ -32,8 +32,12 @@ jobs:
           aws s3 cp "s3://$BUCKET/jobs/$JOB/$CLIP/master.mp4" work/master.mp4 --endpoint-url "$ENDPOINT"
           cd work
           read -r START LENGTH < trim.txt
-          ffmpeg -v error -ss "$START" -i master.mp4 -f concat -i list.txt \
-            -filter_complex "[0:v][1:v]overlay=0:0:eof_action=repeat,format=yuv420p[v]" \
-            -map "[v]" -map "0:a?" -t "$LENGTH" -c:v libx264 -preset medium -crf 18 \
-            -c:a aac -b:a 192k -movflags +faststart out.mp4
+          SOUNDS=()
+          while read -r A; do
+            aws s3 cp "s3://$BUCKET/assets/audio/$A" "a_$A" --endpoint-url "$ENDPOINT"
+            SOUNDS+=(-i "a_$A")
+          done < audio.txt
+          ffmpeg -v error -ss "$START" -i master.mp4 -f concat -i list.txt "${SOUNDS[@]}" \
+            -filter_complex "$(cat filter.txt)" -map "[v]" -map "$(cat amap.txt)" -t "$LENGTH" \
+            -c:v libx264 -preset medium -crf 18 -c:a aac -b:a 192k -movflags +faststart out.mp4
           aws s3 cp out.mp4 "s3://$BUCKET/exports/$JOB/$CLIP/$ID.mp4" --endpoint-url "$ENDPOINT"
