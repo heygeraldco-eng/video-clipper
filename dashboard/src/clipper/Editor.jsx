@@ -22,33 +22,37 @@ function groups(words) {
   const out = []
   for (const w of words) {
     const g = out[out.length - 1]
-    if (g && g.length < 3 && w.start - g[g.length - 1].end < 0.6 && !/[.?!]$/.test(g[g.length - 1].word)) g.push(w)
+    const auto = g && g.length < 3 && w.start - g[g.length - 1].end < 0.6 && !/[.?!]$/.test(g[g.length - 1].word)
+    if (g && w.br !== true && (w.br === false || auto)) g.push(w)
     else out.push([w])
   }
   return out
 }
+
+// name: [box colour (null = outlined text), text colour]
+const HOOKS = { white: ['#fff', '#111'], black: ['#111', '#fff'], yellow: ['#ffe600', '#111'], red: ['#e11d48', '#fff'], outline: [null, '#fff'] }
 
 function draw(ctx, t, s, caps) {
   ctx.clearRect(0, 0, W, H)
   ctx.textBaseline = 'middle'
   ctx.textAlign = 'left'
   ctx.lineJoin = 'round'
-  const text = (words, size, y, colour, box) => {
+  const text = (words, size, y, colour, box, edge = '#000') => {
     ctx.font = font(s.font, size)
     lines(ctx, words, W - 140).forEach((line, i) => {
       const width = ctx.measureText(line.map((w) => w.word).join(' ')).width
       let x = (W - width) / 2
       const cy = y + i * size * 1.35
-      if (box) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.roundRect(x - 30, cy - size * 0.65, width + 60, size * 1.3, 24); ctx.fill() }
+      if (box) { ctx.fillStyle = box; ctx.beginPath(); ctx.roundRect(x - 30, cy - size * 0.65, width + 60, size * 1.3, 24); ctx.fill() }
       for (const w of line) {
-        if (!box) { ctx.strokeStyle = '#000'; ctx.lineWidth = size / 5; ctx.strokeText(w.word, x, cy) }
+        if (!box) { ctx.strokeStyle = edge; ctx.lineWidth = size / 5; ctx.strokeText(w.word, x, cy) }
         ctx.fillStyle = colour(w); ctx.fillText(w.word, x, cy)
         x += ctx.measureText(w.word + ' ').width
       }
     })
   }
   if (s.hook.trim() && t >= s.hookStart && t < s.hookStart + s.hookSecs) {
-    text(s.hook.trim().split(/\s+/).map((word) => ({ word })), s.hookSize, H * s.hookY / 100, () => '#111', true)
+    text(s.hook.trim().split(/\s+/).map((word) => ({ word })), s.hookSize, H * s.hookY / 100, () => HOOKS[s.hookStyle][1], HOOKS[s.hookStyle][0])
   }
   if (!s.subs) return
   const i = caps.findIndex((g, n) => t >= g[0].start && t < Math.min(g[g.length - 1].end + 0.3, caps[n + 1]?.[0].start ?? Infinity))
@@ -77,7 +81,7 @@ const clamp = (v, a, b) => Math.round(Math.min(Math.max(v, a), b) * 10) / 10
 export default function Editor({ jobId, clip }) {
   const video = useRef(null)
   const canvas = useRef(null)
-  const [s, setS] = useState({ start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0,
+  const [s, setS] = useState({ start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0, hookStyle: 'white',
     subs: true, y: 70, size: 76, colour: '#ffe600', font: 'Montserrat' })
   const [words, setWords] = useState(clip.words || [])
   const [status, setStatus] = useState('')
@@ -145,9 +149,24 @@ export default function Editor({ jobId, clip }) {
 
   const set = (k) => (e) => setS((p) => ({ ...p, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'range' || e.target.type === 'number' ? Number(e.target.value) : e.target.value }))
 
-  // Words inside the trim, timed from the new start.
-  const captions = () => groups(words.filter((w) => w.end > s.start && w.start < s.end && w.word.trim())
-    .map((w) => ({ word: w.word.trim(), start: Math.max(0, w.start - s.start), end: Math.min(w.end, s.end) - s.start })))
+  // Words inside the trim, timed from the new start. n is the word's place in the full list.
+  const captions = () => groups(words.map((w, n) => ({ ...w, n })).filter((w) => w.end > s.start && w.start < s.end && w.word.trim())
+    .map((w) => ({ ...w, word: w.word.trim(), start: Math.max(0, w.start - s.start), end: Math.min(w.end, s.end) - s.start })))
+
+  const editWord = (n, change) => setWords((p) => p.map((w, i) => (i === n ? { ...w, ...change } : w)))
+  // Move a whole line, or set where it starts or ends. `words` is as it was when the drag began.
+  const retime = (g, part, d) => {
+    const first = g[0].n, last = g[g.length - 1].n, ids = new Set(g.map((w) => w.n))
+    const a = words[first], b = words[last]
+    if (part === 'move') d = Math.min(Math.max(d, -a.start), total - b.end)
+    setWords(words.map((w, i) => {
+      if (part === 'move') return ids.has(i) ? { ...w, start: w.start + d, end: w.end + d } : w
+      if (part === 'from' && i === first) return { ...w, start: clamp(a.start + d, 0, a.end - 0.1) }
+      if (part === 'to' && i === last) return { ...w, end: clamp(b.end + d, b.start + 0.1, total) }
+      return w
+    }))
+  }
+  const [zoom, setZoom] = useState(1)
 
   useEffect(() => {
     if (!document.getElementById('clip-fonts')) {
@@ -242,6 +261,10 @@ export default function Editor({ jobId, clip }) {
         </div>
         <div className="space-y-3 md:max-h-[62vh] md:overflow-y-auto">
       <textarea className="input-field" rows={2} placeholder="hook (empty = none)" value={s.hook} onChange={set('hook')} />
+      <div className="flex gap-3">
+        <select className="input-field" value={s.hookStyle} onChange={set('hookStyle')} aria-label="hook style">{Object.keys(HOOKS).map((k) => <option key={k} value={k}>{k} hook</option>)}</select>
+        <button type="button" className="btn-quiet" onClick={() => setS((p) => ({ ...p, hook: p.hook.trim() ? '' : clip.hooks?.[0] || 'your hook' }))}>{s.hook.trim() ? 'remove hook' : 'add hook'}</button>
+      </div>
       {slider('hook height %', 'hookY', 8, 85)}
       {slider('hook text size', 'hookSize', 40, 100)}
       <label className="flex gap-2 text-xs text-muted"><input type="checkbox" checked={s.subs} onChange={set('subs')} />subtitles</label>
@@ -252,27 +275,37 @@ export default function Editor({ jobId, clip }) {
         <input type="color" value={s.colour} onChange={set('colour')} aria-label="highlight colour" />
       </div>
       <details>
-        <summary className="text-xs text-muted">fix subtitle words</summary>
-        <div className="flex flex-wrap gap-1 pt-2">
-          {words.map((w, i) => w.end > s.start && w.start < s.end && (
-            <input key={i} className="input-field !w-28 !py-1" value={w.word}
-              onChange={(e) => setWords((p) => p.map((x, n) => (n === i ? { ...x, word: e.target.value } : x)))} />
-          ))}
-        </div>
+        <summary className="text-xs text-muted">edit subtitle lines</summary>
+        <p className="text-xs text-muted pt-1">✂ starts a new line at that word. ⤒ joins a line to the one above.</p>
+        {captions().map((g, i) => (
+          <div key={g[0].n} className="flex flex-wrap items-center gap-1 pt-2">
+            <button type="button" className="btn-quiet" title="play this line" onClick={() => { video.current.currentTime = s.start + g[0].start + 0.01 }}>{g[0].start.toFixed(1)}s</button>
+            {i > 0 && <button type="button" className="btn-quiet" title="join with line above" onClick={() => editWord(g[0].n, { br: false })}>⤒</button>}
+            {g.map((w, k) => (
+              <span key={w.n} className="flex items-center">
+                {k > 0 && <button type="button" className="px-1 text-muted" title="split here" onClick={() => editWord(w.n, { br: true })}>✂</button>}
+                <input className="input-field !w-24 !py-1" value={words[w.n].word} onChange={(ev) => editWord(w.n, { word: ev.target.value })} />
+              </span>
+            ))}
+          </div>
+        ))}
       </details>
       <button type="button" className="btn-primary w-full" disabled={busy} onClick={exportClip}>export</button>
       {status && <p className="text-sm text-muted">{status}</p>}
       {link && <a className="btn-primary w-full" href={link}>download finished clip</a>}
         </div>
       </div>
-      <div className="card p-3 space-y-2 select-none">
+      <label className="block text-xs text-muted">timeline zoom<input type="range" className="w-40 ml-2 align-middle" min={1} max={8} step={0.5} value={zoom} onChange={(ev) => setZoom(Number(ev.target.value))} /></label>
+      <div className="card p-3 select-none overflow-x-auto">
+        <div className="space-y-2" style={{ width: `${zoom * 100}%` }}>
         {track('video', <Bar from={s.start} to={s.end} total={total} label="clip" onDrag={dragTrim} />)}
-        {track('subtitles', s.subs && captions().map((g, i) => (
-          <span key={i} className="absolute inset-y-1 rounded bg-emerald-600/70"
-            style={{ left: `${((s.start + g[0].start) / total) * 100}%`, width: `${((g[g.length - 1].end - g[0].start) / total) * 100}%` }} />
+        {track('subtitles', s.subs && captions().map((g) => (
+          <Bar key={g[0].n} from={s.start + g[0].start} to={s.start + g[g.length - 1].end} total={total}
+            label={g.map((w) => w.word).join(' ')} onDrag={(part, d) => retime(g, part, d)} />
         )))}
         {track('hook', s.hook.trim() && <Bar from={s.start + s.hookStart} to={s.start + Math.min(s.hookStart + s.hookSecs, length)} total={total} label={s.hook} onDrag={dragHook} />)}
         <div className="flex gap-2"><span className="w-14 shrink-0" /><div className="relative h-2 grow"><span ref={playhead} className="absolute -top-28 h-28 w-0.5 bg-red-500 pointer-events-none" /></div></div>
+        </div>
       </div>
     </div>
   )
