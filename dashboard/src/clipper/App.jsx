@@ -1,0 +1,209 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Check, Copy, Download, Link2, Loader2, Play, Trash2, Upload } from 'lucide-react'
+import Modal from '../components/ui/Modal'
+import SegmentedControl from '../components/ui/SegmentedControl'
+import { api, upload, LoggedOut } from './api'
+
+const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+
+function Login({ onDone }) {
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const submit = async (e) => {
+    e.preventDefault()
+    try { await api('/login', 'POST', { password }); onDone() } catch (err) { setError(err.message) }
+  }
+  return (
+    <form onSubmit={submit} className="card max-w-sm mx-auto mt-24 p-6 space-y-4">
+      <h1 className="font-display lowercase text-2xl text-ink">video clipper</h1>
+      <input type="password" className="input-field" placeholder="password" value={password}
+        onChange={(e) => setPassword(e.target.value)} autoFocus />
+      {error && <p className="text-sm text-danger">{error}</p>}
+      <button className="btn-primary w-full" disabled={!password}>Log in</button>
+    </form>
+  )
+}
+
+function NewJob({ onStarted, onError }) {
+  const [mode, setMode] = useState('url')
+  const [url, setUrl] = useState('')
+  const [file, setFile] = useState(null)
+  const [busy, setBusy] = useState('')
+  const submit = async (e) => {
+    e.preventDefault()
+    try {
+      let video_url = url.trim()
+      if (mode === 'file') {
+        setBusy('Uploading 0%')
+        const target = await api('/uploads', 'POST')
+        await upload(target.url, file, (p) => setBusy(`Uploading ${p}%`))
+        video_url = target.source
+      }
+      setBusy('Starting')
+      await api('/jobs', 'POST', { video_url })
+      setUrl(''); setFile(null)
+      onStarted()
+    } catch (err) { onError(err) } finally { setBusy('') }
+  }
+  return (
+    <form onSubmit={submit} className="card p-4 sm:p-6 space-y-4">
+      <p className="eyebrow">New job</p>
+      <SegmentedControl value={mode} onChange={setMode} columns={2} options={[
+        { value: 'url', label: 'video link', icon: <Link2 size={16} /> },
+        { value: 'file', label: 'upload file', icon: <Upload size={16} /> },
+      ]} />
+      {mode === 'url' ? (
+        <input type="url" className="input-field" placeholder="direct .mp4 link (Dropbox: ends with dl=1)"
+          value={url} onChange={(e) => setUrl(e.target.value)} />
+      ) : (
+        <input type="file" accept="video/mp4,video/quicktime" className="input-field"
+          onChange={(e) => setFile(e.target.files?.[0] || null)} />
+      )}
+      <button className="btn-primary w-full" disabled={!!busy || (mode === 'url' ? !url : !file)}>
+        {busy ? <><Loader2 size={16} className="animate-spin" /> {busy}</> : 'Generate clips'}
+      </button>
+    </form>
+  )
+}
+
+function Running({ run }) {
+  const [step, setStep] = useState(null)
+  useEffect(() => {
+    const load = () => api(`/runs/${run}`).then(setStep).catch(() => {})
+    load()
+    const timer = setInterval(load, 10000)
+    return () => clearInterval(timer)
+  }, [run])
+  return <span className="readout">{step ? `${step.done}/${step.total} · ${step.step}` : 'starting'}</span>
+}
+
+// Plays only the picked cut; the file also holds the extra seconds around it.
+function Preview({ clip }) {
+  const video = useRef(null)
+  const [full, setFull] = useState(false)
+  return (
+    <div className="space-y-3">
+      <video ref={video} src={clip.video} controls autoPlay playsInline className="w-full max-h-[60vh] bg-black rounded-input"
+        onLoadedMetadata={() => { video.current.currentTime = clip.in }}
+        onTimeUpdate={() => {
+          const v = video.current
+          if (!full && v.currentTime >= clip.out) { v.pause(); v.currentTime = clip.in }
+        }} />
+      <label className="flex items-center gap-2 text-xs text-muted">
+        <input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} />
+        play the extra seconds too
+      </label>
+    </div>
+  )
+}
+
+function CopyButton({ text, label }) {
+  const [done, setDone] = useState(false)
+  return (
+    <button type="button" className="btn-quiet" onClick={async () => {
+      await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500)
+    }}>{done ? <Check size={14} /> : <Copy size={14} />} {label}</button>
+  )
+}
+
+function ClipCard({ clip, onPlay }) {
+  return (
+    <article className="card overflow-hidden flex flex-col">
+      <button type="button" onClick={onPlay} className="relative aspect-[9/16] bg-black" aria-label={`play ${clip.title}`}>
+        <img src={clip.thumb} alt="" className="absolute inset-0 w-full h-full object-cover" />
+        <Play className="absolute inset-0 m-auto text-ink drop-shadow" size={32} />
+        <span className="absolute bottom-2 right-2 badge-float">{Math.round(clip.duration)}s</span>
+      </button>
+      <div className="p-3 space-y-3 grow flex flex-col">
+        <h3 className="text-sm text-ink leading-snug grow">{clip.title}</h3>
+        <div className="flex flex-wrap gap-2">
+          <a className="btn-quiet" href={clip.download}><Download size={14} /> download</a>
+          <CopyButton text={clip.title} label="title" />
+          {clip.hooks?.[0] && <CopyButton text={clip.hooks[0]} label="hook" />}
+          {clip.description && <CopyButton text={clip.description} label="caption" />}
+        </div>
+      </div>
+    </article>
+  )
+}
+
+export default function App() {
+  const [loggedIn, setLoggedIn] = useState(true)
+  const [jobs, setJobs] = useState(null)
+  const [open, setOpen] = useState(null)
+  const [playing, setPlaying] = useState(null)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  const report = useCallback((err) => {
+    if (err instanceof LoggedOut) setLoggedIn(false)
+    else setError(err.message)
+  }, [])
+  const refresh = useCallback(() => api('/jobs').then((d) => { setJobs(d.jobs); setError('') }).catch(report), [report])
+
+  useEffect(() => { if (loggedIn) refresh() }, [loggedIn, refresh])
+  const busy = !!notice || jobs?.some((j) => j.state === 'running')
+  useEffect(() => {
+    if (!busy) return undefined
+    const timer = setInterval(refresh, 15000)
+    return () => clearInterval(timer)
+  }, [busy, refresh])
+  useEffect(() => {
+    if (!notice) return undefined
+    const timer = setTimeout(() => setNotice(''), 30000)
+    return () => clearTimeout(timer)
+  }, [notice])
+
+  if (!loggedIn) return <Login onDone={() => setLoggedIn(true)} />
+
+  const show = async (job) => {
+    setOpen({ id: job.id, clips: null })
+    try { setOpen(await api(`/jobs/${job.id}`)) } catch (err) { setOpen(null); report(err) }
+  }
+  const remove = async (job) => {
+    if (!window.confirm('Delete these clips from storage?')) return
+    try { await api(`/jobs/${job.id}`, 'DELETE'); setOpen(null); refresh() } catch (err) { report(err) }
+  }
+
+  return (
+    <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-6">
+      <h1 className="font-display lowercase text-2xl text-ink">video clipper</h1>
+      <NewJob onError={report} onStarted={() => { setNotice('Job started. It appears below in a few seconds.'); setTimeout(refresh, 5000) }} />
+      {notice && <p className="text-sm text-ok">{notice}</p>}
+      {error && <p className="text-sm text-danger">{error}</p>}
+
+      <section className="space-y-2">
+        <p className="eyebrow">Jobs</p>
+        {!jobs && !error && <Loader2 className="animate-spin text-muted" />}
+        {jobs?.length === 0 && <p className="text-sm text-muted">No jobs yet.</p>}
+        {jobs?.map((job) => (
+          <div key={job.run} className="card p-3 flex flex-wrap items-center gap-3">
+            <span className="text-sm text-ink2">{when(job.created)}</span>
+            <span className={job.state === 'done' ? 'badge-ok' : job.state === 'failed' ? 'badge-danger' : 'badge-warn'}>{job.state}</span>
+            {job.state === 'running' && <Running run={job.run} />}
+            <span className="grow" />
+            {job.id && job.state === 'done' && <button className="btn-quiet" onClick={() => show(job)}>open clips</button>}
+            {job.id && job.state !== 'running' && (
+              <button className="btn-danger" onClick={() => remove(job)} aria-label="delete job"><Trash2 size={14} /></button>
+            )}
+          </div>
+        ))}
+      </section>
+
+      {open && (
+        <section className="space-y-3">
+          <p className="eyebrow">Clips</p>
+          {!open.clips ? <Loader2 className="animate-spin text-muted" /> : (
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+              {open.clips.map((clip) => <ClipCard key={clip.id} clip={clip} onPlay={() => setPlaying(clip)} />)}
+            </div>
+          )}
+        </section>
+      )}
+
+      <Modal isOpen={!!playing} onClose={() => setPlaying(null)} title={playing?.title} size="md">
+        {playing && <Preview clip={playing} />}
+      </Modal>
+    </div>
+  )
+}
