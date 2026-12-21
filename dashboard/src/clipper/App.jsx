@@ -157,7 +157,25 @@ export default function App() {
     return () => clearTimeout(timer)
   }, [notice])
 
+  // The editor is its own page at #edit/<job>/<clip>, so back and reload work.
+  const [hash, setHash] = useState(window.location.hash)
+  useEffect(() => {
+    const change = () => setHash(window.location.hash)
+    window.addEventListener('hashchange', change)
+    return () => window.removeEventListener('hashchange', change)
+  }, [])
+  useEffect(() => {
+    const [, job, id] = hash.match(/^#edit\/([\d-]+)\/(clip_\d+)$/) || []
+    setEditing(null)
+    if (!job || !loggedIn) return
+    api(`/jobs/${job}`).then((d) => setEditing({ jobId: job, clip: d.clips.find((c) => c.id === id) })).catch(report)
+  }, [hash, loggedIn, report])
+
   if (!loggedIn) return <Login onDone={() => setLoggedIn(true)} />
+  if (hash.startsWith('#edit/')) {
+    if (editing?.clip) return <Editor key={editing.jobId + editing.clip.id} {...editing} />
+    return <div className="p-6 space-y-3"><a className="btn-quiet" href="#">back</a>{error ? <p className="text-danger text-sm">{error}</p> : <Loader2 className="animate-spin text-muted" />}</div>
+  }
 
   const show = async (job) => {
     setOpen({ id: job.id, clips: null })
@@ -198,15 +216,11 @@ export default function App() {
           <p className="eyebrow">Clips</p>
           {!open.clips ? <Loader2 className="animate-spin text-muted" /> : (
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-              {open.clips.map((clip) => <ClipCard key={clip.id} clip={clip} onPlay={() => setPlaying(clip)} onEdit={() => setEditing({ jobId: open.id, clip })} />)}
+              {open.clips.map((clip) => <ClipCard key={clip.id} clip={clip} onPlay={() => setPlaying(clip)} onEdit={() => { window.location.hash = `edit/${open.id}/${clip.id}` }} />)}
             </div>
           )}
         </section>
       )}
-
-      <Modal isOpen={!!editing} onClose={() => setEditing(null)} title="edit clip" size="md">
-        {editing && <Editor key={editing.jobId + editing.clip.id} {...editing} />}
-      </Modal>
 
       <Modal isOpen={!!playing} onClose={() => setPlaying(null)} title={playing?.title} size="md">
         {playing && <Preview clip={playing} />}

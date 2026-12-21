@@ -135,6 +135,19 @@ async function api(request, env, url) {
     return json({ source: `b2:${key}`, url: await presign(env, 'PUT', key, { expires: 6 * 3600 }) });
   }
 
+  const ed = /^\/edits\/(\d{8}-\d{6}-\d+)\/(clip_\d+)$/.exec(path);
+  if (ed) {
+    const key = `edits/${ed[1]}/${ed[2]}.json`;
+    if (method === 'PUT') {
+      const body = await request.text();
+      if (body.length > 500000) return fail(400, 'Edit is too large');
+      const r = await fetch(await presign(env, 'PUT', key), { method: 'PUT', body });
+      return r.ok ? json({ ok: true }) : fail(502, `Storage said ${r.status}`);
+    }
+    if (!(await list(env, key)).length) return json({ edit: null });
+    return json({ edit: await readJson(env, key) });
+  }
+
   if (path === '/exports' && method === 'POST') {
     const { job, clip, start, end, durations } = await request.json().catch(() => ({}));
     if (!/^\d{8}-\d{6}-\d+$/.test(job) || !/^clip_\d+$/.test(clip) || !(start >= 0 && end > start) ||
@@ -181,7 +194,7 @@ async function api(request, env, url) {
     return detail ? json(detail) : fail(404, 'No clips were saved for this job');
   }
   if (m && method === 'DELETE') {
-    for (const key of await list(env, `jobs/${m[1]}/`)) {
+    for (const key of [...await list(env, `jobs/${m[1]}/`), ...await list(env, `edits/${m[1]}/`)]) {
       await fetch(await presign(env, 'DELETE', key), { method: 'DELETE' });
     }
     return json({ ok: true });

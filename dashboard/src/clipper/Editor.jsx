@@ -47,7 +47,7 @@ function draw(ctx, t, s, caps) {
       }
     })
   }
-  if (s.hook.trim() && t < s.hookSecs) {
+  if (s.hook.trim() && t >= s.hookStart && t < s.hookStart + s.hookSecs) {
     text(s.hook.trim().split(/\s+/).map((word) => ({ word })), s.hookSize, H * s.hookY / 100, () => '#111', true)
   }
   if (!s.subs) return
@@ -55,14 +55,94 @@ function draw(ctx, t, s, caps) {
   if (i >= 0) text(caps[i], s.size, H * s.y / 100, (w) => (t >= w.start && t < w.end ? s.colour : '#fff'))
 }
 
+// Drag a bar to move it, or its edge handles to resize. Times are seconds in the master.
+function Bar({ from, to, total, label, onDrag }) {
+  const down = (part) => (e) => {
+    e.stopPropagation(); e.preventDefault()
+    const width = e.target.closest('[data-track]').getBoundingClientRect().width, x = e.clientX
+    const move = (m) => onDrag(part, ((m.clientX - x) / width) * total, from, to)
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up)
+  }
+  const edge = (part, side) => <span onPointerDown={down(part)} className={`absolute inset-y-0 ${side} w-3 cursor-ew-resize bg-white/60`} />
+  return (
+    <div onPointerDown={down('move')} className="absolute inset-y-0 rounded overflow-hidden bg-indigo-600 text-white text-[11px] px-4 leading-8 whitespace-nowrap cursor-grab touch-none"
+      style={{ left: `${(from / total) * 100}%`, width: `${((to - from) / total) * 100}%` }}>
+      {edge('from', 'left-0')}{label}{edge('to', 'right-0')}
+    </div>
+  )
+}
+const clamp = (v, a, b) => Math.round(Math.min(Math.max(v, a), b) * 10) / 10
+
 export default function Editor({ jobId, clip }) {
   const video = useRef(null)
   const canvas = useRef(null)
-  const [s, setS] = useState({ start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4,
+  const [s, setS] = useState({ start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0,
     subs: true, y: 70, size: 76, colour: '#ffe600', font: 'Montserrat' })
   const [words, setWords] = useState(clip.words || [])
   const [status, setStatus] = useState('')
   const [link, setLink] = useState('')
+  const playhead = useRef(null)
+  const loaded = useRef(false)
+  const hist = useRef({ list: [], i: -1 })
+  const pending = useRef(null)
+  const [saved, setSaved] = useState('loading')
+  const path = `/edits/${jobId}/${clip.id}`
+  const total = clip.master_duration
+  const length = s.end - s.start
+
+  const save = (snap) => {
+    pending.current = null
+    setSaved('saving')
+    api(path, 'PUT', JSON.parse(snap)).then(() => setSaved('saved'), (err) => setSaved(`not saved: ${err.message}`))
+  }
+  const commit = () => {
+    const snap = pending.current
+    const h = hist.current
+    if (!snap || snap === h.list[h.i]) { pending.current = null; return }
+    h.list = [...h.list.slice(0, h.i + 1), snap].slice(-100); h.i = h.list.length - 1
+    save(snap)
+  }
+  const step = (d) => {
+    commit()
+    const h = hist.current
+    if (!h.list[h.i + d]) return
+    h.i += d
+    const snap = JSON.parse(h.list[h.i])
+    setS(snap.s); setWords(snap.words); save(h.list[h.i])
+  }
+  useEffect(() => {
+    api(path).then(({ edit }) => {
+      const next = { s: { ...s, ...edit?.s }, words: edit?.words || words }
+      setS(next.s); setWords(next.words)
+      hist.current = { list: [JSON.stringify(next)], i: 0 }
+      loaded.current = true; setSaved('saved')
+    }, () => setSaved('could not load your saved edit, so nothing will be saved. Reload the page.'))
+    return () => commit()
+  }, [])
+  useEffect(() => {
+    if (!loaded.current) return undefined
+    const snap = JSON.stringify({ s, words })
+    if (snap === hist.current.list[hist.current.i]) { pending.current = null; return undefined }
+    pending.current = snap
+    const timer = setTimeout(commit, 800)
+    return () => clearTimeout(timer)
+  }, [s, words])
+
+  const dragTrim = (part, d, a, b) => setS((p) => {
+    if (part === 'from') return { ...p, start: clamp(a + d, 0, p.end - 3) }
+    if (part === 'to') return { ...p, end: clamp(b + d, p.start + 3, total) }
+    const start = clamp(a + d, 0, total - (b - a))
+    return { ...p, start, end: clamp(start + b - a, 0, total) }
+  })
+  const dragHook = (part, d, a, b) => setS((p) => {
+    const x = a - p.start, y = b - p.start, len = p.end - p.start
+    if (part === 'move') return { ...p, hookStart: clamp(x + d, 0, len - p.hookSecs) }
+    if (part === 'to') return { ...p, hookSecs: clamp(y + d - x, 0.5, len - x) }
+    const from = clamp(x + d, 0, y - 0.5)
+    return { ...p, hookStart: from, hookSecs: clamp(y - from, 0.5, len) }
+  })
+
   const set = (k) => (e) => setS((p) => ({ ...p, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'range' || e.target.type === 'number' ? Number(e.target.value) : e.target.value }))
 
   // Words inside the trim, timed from the new start.
@@ -81,6 +161,7 @@ export default function Editor({ jobId, clip }) {
       const v = video.current
       if (v && canvas.current) {
         if (!v.paused && v.currentTime >= s.end) { v.pause(); v.currentTime = s.start }
+        playhead.current.style.left = `${(v.currentTime / total) * 100}%`
         draw(canvas.current.getContext('2d'), Math.max(0, v.currentTime - s.start), s, caps)
       }
       frame = requestAnimationFrame(loop)
@@ -97,7 +178,7 @@ export default function Editor({ jobId, clip }) {
       if (!document.fonts.check(font(s.font, 70))) throw new Error('The font did not load. Try again.')
       const caps = captions()
       const length = s.end - s.start
-      const marks = [...new Set([0, length, s.hookSecs, ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
+      const marks = [...new Set([0, length, s.hookStart, s.hookStart + s.hookSecs, ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
         .filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
       const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
       const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations })
@@ -131,21 +212,38 @@ export default function Editor({ jobId, clip }) {
   )
   const busy = /^(Preparing|Uploading|Rendering)/.test(status)
 
+  const track = (name, children) => (
+    <div className="flex items-center gap-2">
+      <span className="w-14 shrink-0 text-xs text-muted">{name}</span>
+      <div data-track className="relative h-8 grow rounded bg-black/10"
+        onPointerDown={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); video.current.currentTime = ((ev.clientX - r.left) / r.width) * total }}>{children}</div>
+    </div>
+  )
+
   return (
-    <div className="space-y-3">
-      <div className="relative mx-auto aspect-[9/16] h-[55vh] bg-black">
-        <video ref={video} src={clip.video} playsInline className="absolute inset-0 w-full h-full"
-          onLoadedMetadata={(e) => { e.target.currentTime = s.start }}
-          onClick={(e) => (e.target.paused ? e.target.play() : e.target.pause())} />
-        <canvas ref={canvas} width={W} height={H} className="absolute inset-0 w-full h-full pointer-events-none" />
+    <div className="max-w-6xl mx-auto p-4 space-y-4">
+      <div className="flex items-center gap-3">
+        <a className="btn-quiet" href="#">back</a>
+        <span className="grow text-sm text-ink truncate">{clip.title}</span>
+        <span className="text-xs text-muted">{saved}</span>
+        <button type="button" className="btn-quiet" onClick={() => step(-1)}>undo</button>
+        <button type="button" className="btn-quiet" onClick={() => step(1)}>redo</button>
       </div>
-      <button type="button" className="btn-quiet" onClick={() => { const v = video.current; v.currentTime = s.start; v.play() }}>play from start</button>
-      {slider('trim start (s)', 'start', 0, s.end - 3, 0.1)}
-      {slider('trim end (s)', 'end', s.start + 3, clip.master_duration, 0.1)}
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="space-y-2 text-center">
+          <div className="relative mx-auto aspect-[9/16] h-[55vh] bg-black">
+            <video ref={video} src={clip.video} playsInline className="absolute inset-0 w-full h-full"
+              onLoadedMetadata={(ev) => { ev.target.currentTime = s.start }}
+              onClick={(ev) => (ev.target.paused ? ev.target.play() : ev.target.pause())} />
+            <canvas ref={canvas} width={W} height={H} className="absolute inset-0 w-full h-full pointer-events-none" />
+          </div>
+          <button type="button" className="btn-quiet" onClick={() => { const v = video.current; v.currentTime = s.start; v.play() }}>play from start</button>
+          <span className="ml-2 text-xs text-muted">{length.toFixed(1)} s</span>
+        </div>
+        <div className="space-y-3 md:max-h-[62vh] md:overflow-y-auto">
       <textarea className="input-field" rows={2} placeholder="hook (empty = none)" value={s.hook} onChange={set('hook')} />
       {slider('hook height %', 'hookY', 8, 85)}
       {slider('hook text size', 'hookSize', 40, 100)}
-      {slider('hook shows for (s)', 'hookSecs', 1, 15)}
       <label className="flex gap-2 text-xs text-muted"><input type="checkbox" checked={s.subs} onChange={set('subs')} />subtitles</label>
       {slider('subtitle height %', 'y', 15, 85)}
       {slider('subtitle size', 'size', 50, 120)}
@@ -165,6 +263,17 @@ export default function Editor({ jobId, clip }) {
       <button type="button" className="btn-primary w-full" disabled={busy} onClick={exportClip}>export</button>
       {status && <p className="text-sm text-muted">{status}</p>}
       {link && <a className="btn-primary w-full" href={link}>download finished clip</a>}
+        </div>
+      </div>
+      <div className="card p-3 space-y-2 select-none">
+        {track('video', <Bar from={s.start} to={s.end} total={total} label="clip" onDrag={dragTrim} />)}
+        {track('subtitles', s.subs && captions().map((g, i) => (
+          <span key={i} className="absolute inset-y-1 rounded bg-emerald-600/70"
+            style={{ left: `${((s.start + g[0].start) / total) * 100}%`, width: `${((g[g.length - 1].end - g[0].start) / total) * 100}%` }} />
+        )))}
+        {track('hook', s.hook.trim() && <Bar from={s.start + s.hookStart} to={s.start + Math.min(s.hookStart + s.hookSecs, length)} total={total} label={s.hook} onDrag={dragHook} />)}
+        <div className="flex gap-2"><span className="w-14 shrink-0" /><div className="relative h-2 grow"><span ref={playhead} className="absolute -top-28 h-28 w-0.5 bg-red-500 pointer-events-none" /></div></div>
+      </div>
     </div>
   )
 }
