@@ -1,0 +1,106 @@
+name: Cut clips
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: "Direct link to an .mp4 (Dropbox: end it with dl=1), or a Google Drive share link"
+        required: true
+      gemini_model:
+        description: "Optional: model that picks the clips (blank = gemini-3.1-flash-lite)"
+        type: string
+        default: ""
+
+jobs:
+  clip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.B2_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+      AWS_DEFAULT_REGION: eu-central-003
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      BUCKET: ${{ secrets.B2_BUCKET }}
+      ENDPOINT: ${{ secrets.B2_ENDPOINT }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the job record
+        run: |
+          JOB="$(date -u +%Y%m%d-%H%M%S)-$GITHUB_RUN_ID"
+          echo "JOB=$JOB" >> "$GITHUB_ENV"
+          echo "{\"state\":\"running\",\"run_id\":\"$GITHUB_RUN_ID\"}" > status.json
+          aws s3 cp status.json "s3://$BUCKET/jobs/$JOB/status.json" --endpoint-url "$ENDPOINT"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-cpu.lock
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg libgl1 libglib2.0-0 fontconfig fonts-liberation fonts-noto-core
+
+      - name: Python packages (CPU build)
+        run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.11.0 torchvision==0.26.0
+          pip install --no-deps -r requirements-cpu.lock
+
+      - name: Download the video
+        env:
+          VIDEO_URL: ${{ github.event.inputs.video_url }}
+        run: |
+          if echo "$VIDEO_URL" | grep -q "drive.google.com"; then
+            pip install -q gdown
+            gdown --fuzzy "$VIDEO_URL" -O input.mp4
+          else
+            curl -L --fail -o input.mp4 "$VIDEO_URL"
+          fi
+          ls -lh input.mp4
+          ffprobe -v error -show_entries format=duration,size -of default=nw=1 input.mp4 || { echo "The download is not a video file. Check the sharing setting."; exit 1; }
+
+      - name: Remember the speech model between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-faster-whisper-small-v1
+
+      - name: Download the speech model
+        env:
+          HF_HUB_OFFLINE: "0"
+        run: python -c "from huggingface_hub import snapshot_download; snapshot_download('Systran/faster-whisper-small')"
+
+      - name: Cut the clips
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          WHISPER_MODEL: small
+          WHISPER_DEVICE: cpu
+          WHISPER_COMPUTE: int8
+          HF_HUB_OFFLINE: "0"
+          AUTO_CAPTIONS: "0"
+          AUTO_HOOK: "0"
+          CLIP_HANDLES: "8"
+          X264_PRESET: veryfast
+          MODEL_IN: ${{ inputs.gemini_model }}
+        run: |
+          if [ -n "$MODEL_IN" ]; then export GEMINI_MODEL="$MODEL_IN"; fi
+          python main.py --input input.mp4 --output output/ --format vertical
+
+      - name: Package and upload
+        run: |
+          python package_clips.py output package --job "$JOB"
+          # manifest.json goes last: when it exists, every clip is there
+          aws s3 cp package "s3://$BUCKET/jobs/$JOB/" --recursive --exclude manifest.json --endpoint-url "$ENDPOINT"
+          aws s3 cp package/manifest.json "s3://$BUCKET/jobs/$JOB/manifest.json" --endpoint-url "$ENDPOINT"
+          echo "Saved to jobs/$JOB/" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Finish the job record
+        if: always() && env.JOB != ''
+        env:
+          RESULT: ${{ job.status == 'success' && 'done' || 'failed' }}
+        run: |
+          echo "{\"state\":\"$RESULT\",\"run_id\":\"$GITHUB_RUN_ID\"}" > status.json
+          aws s3 cp status.json "s3://$BUCKET/jobs/$JOB/status.json" --endpoint-url "$ENDPOINT"
