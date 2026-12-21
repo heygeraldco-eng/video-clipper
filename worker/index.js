@@ -86,6 +86,8 @@ async function jobDetail(env, id) {
       in: data.in,
       out: data.out,
       hooks: data.hooks,
+      words: data.words,
+      master_duration: data.master_duration,
       description: data.description_tiktok,
       video: await presign(env, 'GET', `${base}/master.mp4`, { expires: 6 * 3600 }),
       thumb: await presign(env, 'GET', `${base}/thumb.jpg`, { expires: 6 * 3600 }),
@@ -131,6 +133,43 @@ async function api(request, env, url) {
   if (path === '/uploads' && method === 'POST') {
     const key = `sources/${Date.now()}.mp4`;
     return json({ source: `b2:${key}`, url: await presign(env, 'PUT', key, { expires: 6 * 3600 }) });
+  }
+
+  if (path === '/exports' && method === 'POST') {
+    const { job, clip, start, end, durations } = await request.json().catch(() => ({}));
+    if (!/^\d{8}-\d{6}-\d+$/.test(job) || !/^clip_\d+$/.test(clip) || !(start >= 0 && end > start) ||
+        !Array.isArray(durations) || !durations.length || durations.length > 900 || !durations.every((d) => d > 0)) {
+      return fail(400, 'Bad export request');
+    }
+    const id = String(Date.now());
+    const name = (i) => `f${String(i).padStart(4, '0')}.png`;
+    const put = async (key, body) => {
+      const r = await fetch(await presign(env, 'PUT', key), { method: 'PUT', body });
+      if (!r.ok) throw new Error(`Storage said ${r.status}`);
+    };
+    await put(`projects/${id}/trim.txt`, `${Number(start)} ${(end - start).toFixed(3)}\n`);
+    await put(`projects/${id}/list.txt`, durations.map((d, i) => `file '${name(i)}'\nduration ${Number(d)}\n`).join('') + `file '${name(durations.length - 1)}'\n`);
+    const frames = await Promise.all(durations.map((_, i) => presign(env, 'PUT', `projects/${id}/${name(i)}`)));
+    return json({ id, frames });
+  }
+
+  let e = /^\/exports\/(\d+)$/.exec(path);
+  if (e) {
+    const q = method === 'POST' ? await request.json().catch(() => ({})) : Object.fromEntries(url.searchParams);
+    if (!/^\d{8}-\d{6}-\d+$/.test(q.job) || !/^clip_\d+$/.test(q.clip)) return fail(400, 'Bad export request');
+    if (method === 'POST') {
+      await github(env, '/actions/workflows/render.yml/dispatches', {
+        method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { job: q.job, clip: q.clip, export_id: e[1] } }),
+      });
+      return json({ ok: true });
+    }
+    const key = `exports/${q.job}/${q.clip}/${e[1]}.mp4`;
+    if ((await list(env, key)).length) {
+      return json({ url: await presign(env, 'GET', key, { expires: 6 * 3600, query: { 'response-content-disposition': `attachment; filename="${q.job}_${q.clip}_final.mp4"` } }) });
+    }
+    const { workflow_runs: runs } = await github(env, '/actions/workflows/render.yml/runs?per_page=20');
+    const run = runs.find((r) => r.display_title === `Export ${e[1]}`);
+    return json({ failed: run?.status === 'completed' && run.conclusion !== 'success' });
   }
 
   let m = /^\/runs\/(\d+)$/.exec(path);

@@ -3,6 +3,7 @@ import { Check, Copy, Download, Link2, Loader2, Play, Trash2, Upload } from 'luc
 import Modal from '../components/ui/Modal'
 import SegmentedControl from '../components/ui/SegmentedControl'
 import { api, upload, LoggedOut } from './api'
+import Editor from './Editor'
 
 const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -106,7 +107,7 @@ function CopyButton({ text, label }) {
   )
 }
 
-function ClipCard({ clip, onPlay }) {
+function ClipCard({ clip, onPlay, onEdit }) {
   return (
     <article className="card overflow-hidden flex flex-col">
       <button type="button" onClick={onPlay} className="relative aspect-[9/16] bg-black" aria-label={`play ${clip.title}`}>
@@ -117,6 +118,7 @@ function ClipCard({ clip, onPlay }) {
       <div className="p-3 space-y-3 grow flex flex-col">
         <h3 className="text-sm text-ink leading-snug grow">{clip.title}</h3>
         <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-quiet" onClick={onEdit}>edit</button>
           <a className="btn-quiet" href={clip.download}><Download size={14} /> download</a>
           <CopyButton text={clip.title} label="title" />
           {clip.hooks?.[0] && <CopyButton text={clip.hooks[0]} label="hook" />}
@@ -132,6 +134,7 @@ export default function App() {
   const [jobs, setJobs] = useState(null)
   const [open, setOpen] = useState(null)
   const [playing, setPlaying] = useState(null)
+  const [editing, setEditing] = useState(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -195,11 +198,15 @@ export default function App() {
           <p className="eyebrow">Clips</p>
           {!open.clips ? <Loader2 className="animate-spin text-muted" /> : (
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-              {open.clips.map((clip) => <ClipCard key={clip.id} clip={clip} onPlay={() => setPlaying(clip)} />)}
+              {open.clips.map((clip) => <ClipCard key={clip.id} clip={clip} onPlay={() => setPlaying(clip)} onEdit={() => setEditing({ jobId: open.id, clip })} />)}
             </div>
           )}
         </section>
       )}
+
+      <Modal isOpen={!!editing} onClose={() => setEditing(null)} title="edit clip" size="md">
+        {editing && <Editor key={editing.jobId + editing.clip.id} {...editing} />}
+      </Modal>
 
       <Modal isOpen={!!playing} onClose={() => setPlaying(null)} title={playing?.title} size="md">
         {playing && <Preview clip={playing} />}
