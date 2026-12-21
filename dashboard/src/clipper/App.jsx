@@ -3,7 +3,7 @@ import { Check, Copy, Download, Link2, Loader2, Play, Trash2, Upload } from 'luc
 import Modal from '../components/ui/Modal'
 import SegmentedControl from '../components/ui/SegmentedControl'
 import { api, upload, LoggedOut } from './api'
-import Editor from './Editor'
+import Editor, { defaultsFor, renderStart, renderWait } from './Editor'
 
 const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -129,6 +129,51 @@ function ClipCard({ clip, onPlay, onEdit }) {
   )
 }
 
+// Applies one saved Look to the chosen clips, then renders them on GitHub in parallel.
+function BatchExport({ jobId, clips }) {
+  const [looks, setLooks] = useState([])
+  const [look, setLook] = useState('')
+  const [picked, setPicked] = useState({})
+  const [rows, setRows] = useState({})
+  const [running, setRunning] = useState(false)
+  useEffect(() => { api('/looks').then((d) => setLooks(d.looks), () => {}) }, [])
+  const say = (id, patch) => setRows((p) => ({ ...p, [id]: { ...p[id], ...patch } }))
+  const run = async () => {
+    const chosen = clips.filter((c) => picked[c.id])
+    const style = looks.find((l) => l.name === look)?.v || {}
+    setRunning(true); setRows({})
+    const started = []
+    for (const clip of chosen) {   // one at a time: each uploads many pictures
+      try {
+        const saved = (await api(`/edits/${jobId}/${clip.id}`)).edit
+        const base = { ...defaultsFor(clip), ...saved?.s, ...style }
+        const id = await renderStart(jobId, clip, base, saved?.words || clip.words || [], (status) => say(clip.id, { status }))
+        started.push(renderWait(jobId, clip, id).then((url) => say(clip.id, { status: 'Ready', url }), (err) => say(clip.id, { status: err.message })))
+      } catch (err) { say(clip.id, { status: err.message }) }
+    }
+    await Promise.all(started)
+    setRunning(false)
+  }
+  return (
+    <details className="card p-3 space-y-2">
+      <summary className="text-sm text-ink cursor-pointer">export several clips with a Look</summary>
+      <div className="flex flex-wrap items-center gap-2 pt-2">
+        <select className="input-field !w-44" value={look} onChange={(e) => setLook(e.target.value)}><option value="">keep each clip's own style</option>{looks.map((l) => <option key={l.name}>{l.name}</option>)}</select>
+        <button className="btn-primary" disabled={running || !clips.some((c) => picked[c.id])} onClick={run}>export selected</button>
+      </div>
+      {clips.map((c) => (
+        <label key={c.id} className="flex items-center gap-2 text-sm text-ink2">
+          <input type="checkbox" checked={!!picked[c.id]} onChange={(e) => setPicked((p) => ({ ...p, [c.id]: e.target.checked }))} />
+          <span className="truncate grow">{c.title || c.id}</span>
+          <span className="text-xs text-muted">{rows[c.id]?.status}</span>
+          {rows[c.id]?.url && <a className="btn-quiet" href={rows[c.id].url}>download</a>}
+        </label>
+      ))}
+      <p className="text-xs text-muted">Keep this page open until every clip says Ready. Clips you have edited keep their trim, hook text and words.</p>
+    </details>
+  )
+}
+
 export default function App() {
   const [loggedIn, setLoggedIn] = useState(true)
   const [jobs, setJobs] = useState(null)
@@ -215,9 +260,12 @@ export default function App() {
         <section className="space-y-3">
           <p className="eyebrow">Clips</p>
           {!open.clips ? <Loader2 className="animate-spin text-muted" /> : (
+            <>
+            <BatchExport jobId={open.id} clips={open.clips} />
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
               {open.clips.map((clip) => <ClipCard key={clip.id} clip={clip} onPlay={() => setPlaying(clip)} onEdit={() => { window.location.hash = `edit/${open.id}/${clip.id}` }} />)}
             </div>
+            </>
           )}
         </section>
       )}

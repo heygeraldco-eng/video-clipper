@@ -90,13 +90,70 @@ function Bar({ from, to, total, label, onDrag }) {
     </div>
   )
 }
+// ---- shared by the editor and batch export ----
+const IMGS = {}
+export function loadImage(id) {
+  if (IMGS[id]) return IMGS[id].ready
+  const img = new Image()
+  IMGS[id] = img
+  img.ready = api(`/assets/${id}`).then(({ data }) => { img.src = data; return img.decode() })
+  img.ready.catch(() => { delete IMGS[id] })
+  return img.ready
+}
+export const defaultsFor = (clip) => ({ start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0, hookStyle: 'white',
+  items: [], audio: [], orig: 1, subs: true, y: 70, size: 76, colour: '#ffe600', font: 'Montserrat' })
+// The parts of an edit that make up a Look (style and position only, never text or timing of your own content).
+export const LOOK_KEYS = ['font', 'size', 'y', 'colour', 'subs', 'hookStyle', 'hookY', 'hookSize', 'hookSecs', 'hookStart']
+export const pickLook = (s) => Object.fromEntries(LOOK_KEYS.map((k) => [k, s[k]]))
+const captionsOf = (s, words) => groups(words.map((w, n) => ({ ...w, n })).filter((w) => w.end > s.start && w.start < s.end && w.word.trim())
+  .map((w) => ({ ...w, word: w.word.trim(), start: Math.max(0, w.start - s.start), end: Math.min(w.end, s.end) - s.start })))
+
+// Draws every overlay picture, uploads them and starts the render on GitHub. Returns the export id.
+export async function renderStart(jobId, clip, s, words, say) {
+  say('Preparing')
+  if (!document.getElementById('clip-fonts')) {
+    document.head.append(Object.assign(document.createElement('link'), { id: 'clip-fonts', rel: 'stylesheet', href: FONT_CSS }))
+  }
+  await document.fonts.load(font(s.font, 70))
+  if (!document.fonts.check(font(s.font, 70))) throw new Error('The font did not load. Try again.')
+  await Promise.all(s.items.filter((it) => it.asset).map((it) => loadImage(it.asset)))
+  const caps = captionsOf(s, words)
+  const length = s.end - s.start
+  const marks = [...new Set([0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
+    .filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
+  const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
+  const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations, audio: s.audio, orig: s.orig })
+  // Upload 8 at a time. Each lane has its own canvas so frames cannot mix.
+  let next = 0, sent = 0
+  await Promise.all(Array.from({ length: 8 }, async () => {
+    const c = Object.assign(document.createElement('canvas'), { width: W, height: H })
+    while (next < durations.length) {
+      const i = next++
+      draw(c.getContext('2d'), marks[i] + durations[i] / 2, s, caps, IMGS)
+      await upload(job.frames[i], await new Promise((r) => c.toBlob(r, 'image/png')), () => {})
+      say(`Uploading overlay ${++sent}/${durations.length}`)
+    }
+  }))
+  await api(`/exports/${job.id}`, 'POST', { job: jobId, clip: clip.id })
+  say('Rendering on GitHub. Keep this window open (a few minutes).')
+  return job.id
+}
+export async function renderWait(jobId, clip, id) {
+  for (let n = 0; n < 90; n++) {
+    await new Promise((r) => setTimeout(r, 10000))
+    const state = await api(`/exports/${id}?job=${jobId}&clip=${clip.id}`)
+    if (state.url) return state.url
+    if (state.failed) throw new Error('The render failed. Check the Export clip run on GitHub.')
+  }
+  throw new Error('Still not finished. Check GitHub Actions.')
+}
+
 const clamp = (v, a, b) => Math.round(Math.min(Math.max(v, a), b) * 10) / 10
 
 export default function Editor({ jobId, clip }) {
   const video = useRef(null)
   const canvas = useRef(null)
-  const [s, setS] = useState({ start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0, hookStyle: 'white', items: [], audio: [], orig: 1,
-    subs: true, y: 70, size: 76, colour: '#ffe600', font: 'Montserrat' })
+  const [s, setS] = useState(defaultsFor(clip))
   const [words, setWords] = useState(clip.words || [])
   const [status, setStatus] = useState('')
   const [link, setLink] = useState('')
@@ -164,120 +221,7 @@ export default function Editor({ jobId, clip }) {
   const set = (k) => (e) => setS((p) => ({ ...p, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'range' || e.target.type === 'number' ? Number(e.target.value) : e.target.value }))
 
   // Words inside the trim, timed from the new start. n is the word's place in the full list.
-  const captions = () => groups(words.map((w, n) => ({ ...w, n })).filter((w) => w.end > s.start && w.start < s.end && w.word.trim())
-    .map((w) => ({ ...w, word: w.word.trim(), start: Math.max(0, w.start - s.start), end: Math.min(w.end, s.end) - s.start })))
-
-  const imgs = useRef({})
-  const [picked, setPicked] = useState(null)
-  const item = s.items.find((it) => it.id === picked)
-  const editItem = (id, change) => setS((p) => ({ ...p, items: p.items.map((it) => (it.id === id ? { ...it, ...change } : it)) }))
-  const addItem = (extra) => {
-    const at = video.current.currentTime
-    const from = clamp(at >= s.start && at < s.end - 0.5 ? at : s.start, 0, total)
-    const it = { id: `${Date.now()}`, x: 50, y: 45, rot: 0, from, to: clamp(from + 3, 0, s.end), ...extra }
-    setS((p) => ({ ...p, items: [...p.items, it] })); setPicked(it.id)
-  }
-  // Images are stored once in the bucket and passed through the Worker, so the canvas can export them.
-  const loadImage = (id) => {
-    if (imgs.current[id]) return imgs.current[id].ready
-    const img = new Image()
-    imgs.current[id] = img
-    img.ready = api(`/assets/${id}`).then(({ data }) => { img.src = data; return img.decode() })
-    img.ready.catch(() => { delete imgs.current[id] })
-    return img.ready
-  }
-  useEffect(() => { s.items.forEach((it) => it.asset && loadImage(it.asset).catch(() => setStatus('An image did not load.'))) }, [s.items])
-  const addImage = async (ev) => {
-    const file = ev.target.files[0]
-    ev.target.value = ''
-    if (!file) return
-    try {
-      setStatus('Adding image')
-      const bmp = await createImageBitmap(file)
-      const k = Math.min(1, 1080 / Math.max(bmp.width, bmp.height))
-      const c = Object.assign(document.createElement('canvas'), { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) })
-      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height)
-      const { id } = await api('/assets', 'POST', { data: c.toDataURL('image/png') })
-      addItem({ type: 'image', asset: id, size: 40 }); setStatus('')
-    } catch (err) { setStatus(`Image not added: ${err.message}`) }
-  }
-  // Press on a text or image to drag it; press anywhere else to play or pause.
-  const press = (ev) => {
-    const r = canvas.current.getBoundingClientRect(), v = video.current
-    const px = ((ev.clientX - r.left) / r.width) * W, py = ((ev.clientY - r.top) / r.height) * H
-    const hit = [...s.items].reverse().find((it) => {
-      if (v.currentTime < it.from || v.currentTime >= it.to) return false
-      const img = imgs.current[it.asset]
-      const w = it.type === 'image' ? (W * it.size) / 100 : Math.min(W - 140, it.text.length * it.size * 0.6)
-      const h = it.type === 'image' ? (w * (img?.height || 1)) / (img?.width || 1) : it.size * 1.5
-      return Math.abs(px - (W * it.x) / 100) < w / 2 && Math.abs(py - (H * it.y) / 100) < h / 2
-    })
-    if (!hit) { if (v.paused) v.play(); else v.pause(); return }
-    setPicked(hit.id); v.pause()
-    const x = ev.clientX, y = ev.clientY
-    const move = (m) => editItem(hit.id, { x: clamp(hit.x + ((m.clientX - x) / r.width) * 100, 0, 100), y: clamp(hit.y + ((m.clientY - y) / r.height) * 100, 0, 100) })
-    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
-    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up)
-  }
-  const dragItem = (it) => (part, d, a, b) => {
-    if (part === 'from') editItem(it.id, { from: clamp(a + d, 0, b - 0.3) })
-    else if (part === 'to') editItem(it.id, { to: clamp(b + d, a + 0.3, total) })
-    else { const from = clamp(a + d, 0, total - (b - a)); editItem(it.id, { from, to: from + b - a }) }
-  }
-
-  const players = useRef({})
-  const editAudio = (id, change) => setS((p) => ({ ...p, audio: p.audio.map((a) => (a.id === id ? { ...a, ...change } : a)) }))
-  useEffect(() => {
-    s.audio.forEach((a) => {
-      if (players.current[a.asset]) return
-      const el = new Audio()
-      players.current[a.asset] = el
-      api(`/audio/${a.asset}`).then(({ url }) => { el.src = url }, () => setStatus('A sound did not load. Reload the page.'))
-    })
-  }, [s.audio])
-  useEffect(() => () => Object.values(players.current).forEach((el) => el.pause()), [])
-  // Keep each sound in step with the video. Two bars using one file share a player.
-  const syncAudio = (v) => {
-    v.volume = s.orig
-    const live = new Set()
-    for (const a of s.audio) {
-      const el = players.current[a.asset], t = v.currentTime
-      if (!el?.src || v.paused || t < a.from || t >= a.to || t < s.start || t >= s.end) continue
-      live.add(el)
-      const want = a.offset + t - a.from
-      if (Math.abs(el.currentTime - want) > 0.3) el.currentTime = want
-      const fade = Math.min(1, a.fadeIn ? (t - a.from) / a.fadeIn : 1, a.fadeOut ? (Math.min(a.to, s.end) - t) / a.fadeOut : 1)
-      el.volume = Math.max(0, a.vol * fade)
-      if (el.paused) el.play().catch(() => {})
-    }
-    Object.values(players.current).forEach((el) => { if (!live.has(el) && !el.paused) el.pause() })
-  }
-  const addAudio = async (ev) => {
-    const file = ev.target.files[0]
-    ev.target.value = ''
-    if (!file) return
-    try {
-      if (file.size > 50e6) throw new Error('the file is over 50 MB')
-      setStatus('Adding sound')
-      const local = URL.createObjectURL(file)
-      const dur = await new Promise((res, rej) => { const el = new Audio(local); el.onloadedmetadata = () => res(el.duration); el.onerror = () => rej(new Error('the browser cannot read it')) })
-      URL.revokeObjectURL(local)
-      const { id, url } = await api('/audio', 'POST')
-      await upload(url, file, () => {})
-      const at = video.current.currentTime
-      const from = clamp(at >= s.start && at < s.end - 0.5 ? at : s.start, 0, total)
-      setS((p) => ({ ...p, audio: [...p.audio, { id: `${Date.now()}`, asset: id, name: file.name, dur, offset: 0, from, to: Math.min(p.end, from + dur), vol: 0.5, fadeIn: 0, fadeOut: 1 }] }))
-      setStatus('')
-    } catch (err) { setStatus(`Sound not added: ${err.message}`) }
-  }
-  // Left edge trims the start of the sound, right edge the end.
-  const dragAudio = (a) => (part, d) => {
-    if (part === 'from') {
-      const k = Math.min(Math.max(d, -a.offset, -a.from), a.to - a.from - 0.3)
-      editAudio(a.id, { from: a.from + k, offset: a.offset + k })
-    } else if (part === 'to') editAudio(a.id, { to: Math.min(Math.max(a.to + d, a.from + 0.3), a.from + a.dur - a.offset, total) })
-    else { const from = clamp(a.from + d, 0, total - (a.to - a.from)); editAudio(a.id, { from, to: from + a.to - a.from }) }
-  }
+  const captions = () => captionsOf(s, words)
 
   const editWord = (n, change) => setWords((p) => p.map((w, i) => (i === n ? { ...w, ...change } : w)))
   // Move a whole line, or set where it starts or ends. `words` is as it was when the drag began.
@@ -319,37 +263,18 @@ export default function Editor({ jobId, clip }) {
   const exportClip = async () => {
     setLink('')
     try {
-      setStatus('Preparing')
-      await document.fonts.load(font(s.font, 70))
-      if (!document.fonts.check(font(s.font, 70))) throw new Error('The font did not load. Try again.')
-      await Promise.all(s.items.filter((it) => it.asset).map((it) => loadImage(it.asset)))
-      const caps = captions()
-      const length = s.end - s.start
-      const marks = [...new Set([0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
-        .filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
-      const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
-      const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations, audio: s.audio, orig: s.orig })
-      // Upload 8 at a time. Each lane has its own canvas so frames cannot mix.
-      let next = 0, sent = 0
-      await Promise.all(Array.from({ length: 8 }, async () => {
-        const c = Object.assign(document.createElement('canvas'), { width: W, height: H })
-        while (next < durations.length) {
-          const i = next++
-          draw(c.getContext('2d'), marks[i] + durations[i] / 2, s, caps, imgs.current)
-          await upload(job.frames[i], await new Promise((r) => c.toBlob(r, 'image/png')), () => {})
-          setStatus(`Uploading overlay ${++sent}/${durations.length}`)
-        }
-      }))
-      await api(`/exports/${job.id}`, 'POST', { job: jobId, clip: clip.id })
-      setStatus('Rendering on GitHub. Keep this window open (a few minutes).')
-      for (let n = 0; n < 90; n++) {
-        await new Promise((r) => setTimeout(r, 10000))
-        const state = await api(`/exports/${job.id}?job=${jobId}&clip=${clip.id}`)
-        if (state.url) { setLink(state.url); setStatus('Ready'); return }
-        if (state.failed) throw new Error('The render failed. Check the Export clip run on GitHub.')
-      }
-      throw new Error('Still not finished. Check GitHub Actions.')
-    } catch (e) { setStatus(e.message) }
+      const id = await renderStart(jobId, clip, s, words, setStatus)
+      setLink(await renderWait(jobId, clip, id)); setStatus('Ready')
+    } catch (err) { setStatus(err.message) }
+  }
+
+  const [looks, setLooks] = useState([])
+  const [look, setLook] = useState('')
+  useEffect(() => { api('/looks').then((d) => setLooks(d.looks), () => {}) }, [])
+  const storeLooks = (next) => { setLooks(next); api('/looks', 'PUT', next).catch((err) => setStatus(`Looks not saved: ${err.message}`)) }
+  const saveLook = () => {
+    const name = window.prompt('Name this Look (same name replaces it)')?.trim()
+    if (name) { storeLooks([...looks.filter((l) => l.name !== name), { name, v: pickLook(s) }]); setLook(name) }
   }
 
   const slider = (label, k, min, max, step = 1) => (
@@ -387,6 +312,15 @@ export default function Editor({ jobId, clip }) {
           <span className="ml-2 text-xs text-muted">{length.toFixed(1)} s</span>
         </div>
         <div className="space-y-3 md:max-h-[62vh] md:overflow-y-auto">
+      <div className="card p-3 space-y-2">
+        <p className="text-xs text-muted">Looks (subtitle and hook style)</p>
+        <div className="flex flex-wrap gap-2">
+          <select className="input-field !w-40" value={look} onChange={(ev) => setLook(ev.target.value)} aria-label="saved looks"><option value="">choose a Look</option>{looks.map((l) => <option key={l.name}>{l.name}</option>)}</select>
+          <button type="button" className="btn-quiet" disabled={!look} onClick={() => setS((p) => ({ ...p, ...looks.find((l) => l.name === look).v }))}>apply</button>
+          <button type="button" className="btn-quiet" onClick={saveLook}>save current as Look</button>
+          <button type="button" className="btn-danger" disabled={!look} onClick={() => { storeLooks(looks.filter((l) => l.name !== look)); setLook('') }}>delete</button>
+        </div>
+      </div>
       <div className="flex gap-2">
         <button type="button" className="btn-quiet" onClick={() => addItem({ type: 'text', text: 'your text', style: 'white', size: 70 })}>add text</button>
         <label className="btn-quiet cursor-pointer">add image / sticker<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={addImage} /></label>

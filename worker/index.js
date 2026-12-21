@@ -82,6 +82,16 @@ async function viewUrl(env, key) {
   const now = new Date(Math.floor(Date.now() / 21600000) * 21600000);
   return presign(env, 'GET', key, { expires: 43200, now, query: { 'response-cache-control': 'private, max-age=21600' } });
 }
+async function proxyFile(request, env, key, filename) {
+  const headers = request.headers.get('range') ? { range: request.headers.get('range') } : {};
+  const r = await fetch(await viewUrl(env, key), { headers, cf: { cacheEverything: true, cacheTtl: 86400 } });
+  const out = new Headers();
+  for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag']) if (r.headers.get(h)) out.set(h, r.headers.get(h));
+  out.set('cache-control', 'private, max-age=21600');
+  out.set('x-cache', r.headers.get('cf-cache-status') || 'none');
+  if (filename) out.set('content-disposition', `attachment; filename="${filename}"`);
+  return new Response(r.body, { status: r.status, headers: out });
+}
 async function jobDetail(env, id) {
   const manifest = await readJson(env, `jobs/${id}/manifest.json`);
   if (!manifest) return null;
@@ -127,14 +137,18 @@ async function api(request, env, url) {
   const media = /^\/media\/(\d{8}-\d{6}-\d+)\/(clip_\d+)\/(master\.mp4|thumb\.jpg)$/.exec(path);
   if (media && method === 'GET') {
     const [, jobId, clipId, file] = media;
-    const headers = request.headers.get('range') ? { range: request.headers.get('range') } : {};
-    const r = await fetch(await viewUrl(env, `jobs/${jobId}/${clipId}/${file}`), { headers, cf: { cacheEverything: true, cacheTtl: 86400 } });
-    const out = new Headers();
-    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag']) if (r.headers.get(h)) out.set(h, r.headers.get(h));
-    out.set('cache-control', 'private, max-age=21600');
-    out.set('x-cache', r.headers.get('cf-cache-status') || 'none');
-    if (url.searchParams.get('dl')) out.set('content-disposition', `attachment; filename="${jobId}_${clipId}.mp4"`);
-    return new Response(r.body, { status: r.status, headers: out });
+    return proxyFile(request, env, `jobs/${jobId}/${clipId}/${file}`, url.searchParams.get('dl') ? `${jobId}_${clipId}.mp4` : '');
+  }
+  const af = /^\/audio-file\/(\d+)$/.exec(path);
+  if (af && method === 'GET') return proxyFile(request, env, `assets/audio/${af[1]}`, '');
+  if (path === '/looks') {
+    if (method === 'PUT') {
+      const body = await request.text();
+      if (body.length > 100000) return fail(400, 'Too many Looks');
+      const r = await fetch(await presign(env, 'PUT', 'looks.json'), { method: 'PUT', body });
+      return r.ok ? json({ ok: true }) : fail(502, `Storage said ${r.status}`);
+    }
+    return json({ looks: (await readJson(env, 'looks.json')) || [] });
   }
 
   if (path === '/jobs' && method === 'GET') return json({ jobs: await listJobs(env) });
@@ -174,14 +188,14 @@ async function api(request, env, url) {
     return r.ok ? json({ id }) : fail(502, `Storage said ${r.status}`);
   }
   const as = /^\/assets\/(\d+)$/.exec(path);
-  if (as && method === 'GET') return json(await readJson(env, `assets/${as[1]}.json`));
+  if (as && method === 'GET') return proxyFile(request, env, `assets/${as[1]}.json`, '');
 
   if (path === '/audio' && method === 'POST') {
     const id = String(Date.now());
     return json({ id, url: await presign(env, 'PUT', `assets/audio/${id}`) });
   }
   const au = /^\/audio\/(\d+)$/.exec(path);
-  if (au && method === 'GET') return json({ url: await presign(env, 'GET', `assets/audio/${au[1]}`, { expires: 6 * 3600 }) });
+  if (au && method === 'GET') return json({ url: `/api/audio-file/${au[1]}` });
 
   if (path === '/exports' && method === 'POST') {
     const { job, clip, start, end, durations, audio = [], orig = 1 } = await request.json().catch(() => ({}));
