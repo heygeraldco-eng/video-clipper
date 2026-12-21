@@ -43,7 +43,9 @@ async function list(env, prefix, delimiter) {
 }
 async function readJson(env, key) {
   const r = await fetch(await presign(env, 'GET', key));
-  return r.ok ? r.json() : null;
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`Storage said ${r.status}: ${(await r.text()).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160)}`);
+  return r.json();
 }
 
 // Job folders are named <date>-<time>-<GitHub run id>.
