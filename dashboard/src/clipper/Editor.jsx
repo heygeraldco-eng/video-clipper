@@ -101,12 +101,17 @@ export default function Editor({ jobId, clip }) {
         .filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
       const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
       const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations })
-      const c = Object.assign(document.createElement('canvas'), { width: W, height: H })
-      for (let i = 0; i < durations.length; i++) {
-        draw(c.getContext('2d'), marks[i] + durations[i] / 2, s, caps)
-        await upload(job.frames[i], await new Promise((r) => c.toBlob(r, 'image/png')), () => {})
-        setStatus(`Uploading overlay ${i + 1}/${durations.length}`)
-      }
+      // Upload 8 at a time. Each lane has its own canvas so frames cannot mix.
+      let next = 0, sent = 0
+      await Promise.all(Array.from({ length: 8 }, async () => {
+        const c = Object.assign(document.createElement('canvas'), { width: W, height: H })
+        while (next < durations.length) {
+          const i = next++
+          draw(c.getContext('2d'), marks[i] + durations[i] / 2, s, caps)
+          await upload(job.frames[i], await new Promise((r) => c.toBlob(r, 'image/png')), () => {})
+          setStatus(`Uploading overlay ${++sent}/${durations.length}`)
+        }
+      }))
       await api(`/exports/${job.id}`, 'POST', { job: jobId, clip: clip.id })
       setStatus('Rendering on GitHub. Keep this window open (a few minutes).')
       for (let n = 0; n < 90; n++) {
