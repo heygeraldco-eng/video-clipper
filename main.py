@@ -4458,6 +4458,14 @@ if __name__ == '__main__':
                 start = clip['start']
                 end = clip['end']
                 print(f"\n🎬 Processing Clip {i+1}: {start}s - {end}s")
+                # CLIP_HANDLES=N renders N extra seconds on each side, so the
+                # editor can extend a clip without a re-cut. clip['start'] and
+                # clip['end'] stay the picked cut; clip['master'] says what the
+                # file holds.
+                handles = max(float(os.environ.get("CLIP_HANDLES") or 0), 0.0)
+                if handles:
+                    start, end = max(0.0, start - handles), min(duration, end + handles)
+                    clip['master'] = {'start': round(start, 3), 'end': round(end, 3)}
                 print(f"   Title: {clip.get('video_title_for_youtube_short', 'No Title')}")
 
                 clip_filename = f"{video_title}_clip_{i+1}.mp4"
@@ -4613,6 +4621,7 @@ if __name__ == '__main__':
             # Persist per-clip render results added by the workers (auto_hook)
             # so the editor can see what is already burned into each clip.
             if any('auto_hook' in c or 'hook_grounding' in c or 'pro_suggested' in c
+                   or 'master' in c or 'layout_ranges' in c
                    for c in shorts):
                 # Atomic: the dashboard is already reading this file for the
                 # clips announced above (CLIP_READY).
