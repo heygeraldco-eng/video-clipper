@@ -158,11 +158,40 @@ async function api(request, env, url) {
   const as = /^\/assets\/(\d+)$/.exec(path);
   if (as && method === 'GET') return json(await readJson(env, `assets/${as[1]}.json`));
 
+  if (path === '/audio' && method === 'POST') {
+    const id = String(Date.now());
+    return json({ id, url: await presign(env, 'PUT', `assets/audio/${id}`) });
+  }
+  const au = /^\/audio\/(\d+)$/.exec(path);
+  if (au && method === 'GET') return json({ url: await presign(env, 'GET', `assets/audio/${au[1]}`, { expires: 6 * 3600 }) });
+
   if (path === '/exports' && method === 'POST') {
-    const { job, clip, start, end, durations } = await request.json().catch(() => ({}));
+    const { job, clip, start, end, durations, audio = [], orig = 1 } = await request.json().catch(() => ({}));
     if (!/^\d{8}-\d{6}-\d+$/.test(job) || !/^clip_\d+$/.test(clip) || !(start >= 0 && end > start) ||
         !Array.isArray(durations) || !durations.length || durations.length > 900 || !durations.every((d) => d > 0)) {
       return fail(400, 'Bad export request');
+    }
+    const num = (v, max) => Number.isFinite(v) && v >= 0 && v <= max;
+    if (!num(orig, 1) || !Array.isArray(audio) || audio.length > 20 || !audio.every((a) => /^\d+$/.test(a.asset) &&
+        [a.from, a.to, a.offset, a.fadeIn, a.fadeOut].every((v) => num(v, 36000)) && num(a.vol, 1))) {
+      return fail(400, 'Bad sound settings');
+    }
+    // Times become relative to the trimmed clip. Input 0 is the video, 1 the overlay, then the sounds.
+    const chains = [], ids = [];
+    for (const a of audio) {
+      const at = Math.max(0, a.from - start), skip = a.offset + Math.max(0, start - a.from);
+      const len = Math.min(a.to, end) - start - at;
+      if (len <= 0.05) continue;
+      const fade = (type, d, st) => (d > 0 ? `,afade=t=${type}:st=${st.toFixed(3)}:d=${Math.min(d, len).toFixed(3)}` : '');
+      chains.push(`[${ids.length + 2}:a]atrim=start=${skip.toFixed(3)}:duration=${len.toFixed(3)},asetpts=PTS-STARTPTS,aresample=48000,volume=${a.vol}` +
+        `${fade('in', a.fadeIn, 0)}${fade('out', a.fadeOut, Math.max(0, len - a.fadeOut))},adelay=${Math.round(at * 1000)}:all=1[s${ids.length}]`);
+      ids.push(a.asset);
+    }
+    let filter = '[0:v][1:v]overlay=0:0:eof_action=repeat,format=yuv420p[v]';
+    const mix = ids.length > 0 || orig !== 1;
+    if (mix) {
+      filter += `;[0:a]aresample=48000,volume=${orig}[o];${chains.map((c) => `${c};`).join('')}[o]${ids.map((_, i) => `[s${i}]`).join('')}` +
+        `amix=inputs=${ids.length + 1}:duration=first:normalize=0,alimiter=limit=0.95:level=false[a]`;
     }
     const id = String(Date.now());
     const name = (i) => `f${String(i).padStart(4, '0')}.png`;
@@ -171,6 +200,9 @@ async function api(request, env, url) {
       if (!r.ok) throw new Error(`Storage said ${r.status}`);
     };
     await put(`projects/${id}/trim.txt`, `${Number(start)} ${(end - start).toFixed(3)}\n`);
+    await put(`projects/${id}/filter.txt`, filter);
+    await put(`projects/${id}/audio.txt`, ids.map((a) => `${a}\n`).join(''));
+    await put(`projects/${id}/amap.txt`, mix ? '[a]' : '0:a?');
     await put(`projects/${id}/list.txt`, durations.map((d, i) => `file '${name(i)}'\nduration ${Number(d)}\n`).join('') + `file '${name(durations.length - 1)}'\n`);
     const frames = await Promise.all(durations.map((_, i) => presign(env, 'PUT', `projects/${id}/${name(i)}`)));
     return json({ id, frames });

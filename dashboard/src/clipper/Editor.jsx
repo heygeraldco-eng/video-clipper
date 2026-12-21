@@ -95,7 +95,7 @@ const clamp = (v, a, b) => Math.round(Math.min(Math.max(v, a), b) * 10) / 10
 export default function Editor({ jobId, clip }) {
   const video = useRef(null)
   const canvas = useRef(null)
-  const [s, setS] = useState({ start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0, hookStyle: 'white', items: [],
+  const [s, setS] = useState({ start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0, hookStyle: 'white', items: [], audio: [], orig: 1,
     subs: true, y: 70, size: 76, colour: '#ffe600', font: 'Montserrat' })
   const [words, setWords] = useState(clip.words || [])
   const [status, setStatus] = useState('')
@@ -225,6 +225,60 @@ export default function Editor({ jobId, clip }) {
     else { const from = clamp(a + d, 0, total - (b - a)); editItem(it.id, { from, to: from + b - a }) }
   }
 
+  const players = useRef({})
+  const editAudio = (id, change) => setS((p) => ({ ...p, audio: p.audio.map((a) => (a.id === id ? { ...a, ...change } : a)) }))
+  useEffect(() => {
+    s.audio.forEach((a) => {
+      if (players.current[a.asset]) return
+      const el = new Audio()
+      players.current[a.asset] = el
+      api(`/audio/${a.asset}`).then(({ url }) => { el.src = url }, () => setStatus('A sound did not load. Reload the page.'))
+    })
+  }, [s.audio])
+  useEffect(() => () => Object.values(players.current).forEach((el) => el.pause()), [])
+  // Keep each sound in step with the video. Two bars using one file share a player.
+  const syncAudio = (v) => {
+    v.volume = s.orig
+    const live = new Set()
+    for (const a of s.audio) {
+      const el = players.current[a.asset], t = v.currentTime
+      if (!el?.src || v.paused || t < a.from || t >= a.to || t < s.start || t >= s.end) continue
+      live.add(el)
+      const want = a.offset + t - a.from
+      if (Math.abs(el.currentTime - want) > 0.3) el.currentTime = want
+      const fade = Math.min(1, a.fadeIn ? (t - a.from) / a.fadeIn : 1, a.fadeOut ? (Math.min(a.to, s.end) - t) / a.fadeOut : 1)
+      el.volume = Math.max(0, a.vol * fade)
+      if (el.paused) el.play().catch(() => {})
+    }
+    Object.values(players.current).forEach((el) => { if (!live.has(el) && !el.paused) el.pause() })
+  }
+  const addAudio = async (ev) => {
+    const file = ev.target.files[0]
+    ev.target.value = ''
+    if (!file) return
+    try {
+      if (file.size > 50e6) throw new Error('the file is over 50 MB')
+      setStatus('Adding sound')
+      const local = URL.createObjectURL(file)
+      const dur = await new Promise((res, rej) => { const el = new Audio(local); el.onloadedmetadata = () => res(el.duration); el.onerror = () => rej(new Error('the browser cannot read it')) })
+      URL.revokeObjectURL(local)
+      const { id, url } = await api('/audio', 'POST')
+      await upload(url, file, () => {})
+      const at = video.current.currentTime
+      const from = clamp(at >= s.start && at < s.end - 0.5 ? at : s.start, 0, total)
+      setS((p) => ({ ...p, audio: [...p.audio, { id: `${Date.now()}`, asset: id, name: file.name, dur, offset: 0, from, to: Math.min(p.end, from + dur), vol: 0.5, fadeIn: 0, fadeOut: 1 }] }))
+      setStatus('')
+    } catch (err) { setStatus(`Sound not added: ${err.message}`) }
+  }
+  // Left edge trims the start of the sound, right edge the end.
+  const dragAudio = (a) => (part, d) => {
+    if (part === 'from') {
+      const k = Math.min(Math.max(d, -a.offset, -a.from), a.to - a.from - 0.3)
+      editAudio(a.id, { from: a.from + k, offset: a.offset + k })
+    } else if (part === 'to') editAudio(a.id, { to: Math.min(Math.max(a.to + d, a.from + 0.3), a.from + a.dur - a.offset, total) })
+    else { const from = clamp(a.from + d, 0, total - (a.to - a.from)); editAudio(a.id, { from, to: from + a.to - a.from }) }
+  }
+
   const editWord = (n, change) => setWords((p) => p.map((w, i) => (i === n ? { ...w, ...change } : w)))
   // Move a whole line, or set where it starts or ends. `words` is as it was when the drag began.
   const retime = (g, part, d) => {
@@ -252,6 +306,7 @@ export default function Editor({ jobId, clip }) {
       const v = video.current
       if (v && canvas.current) {
         if (!v.paused && v.currentTime >= s.end) { v.pause(); v.currentTime = s.start }
+        syncAudio(v)
         playhead.current.style.left = `${(v.currentTime / total) * 100}%`
         draw(canvas.current.getContext('2d'), Math.max(0, v.currentTime - s.start), s, caps, imgs.current)
       }
@@ -273,7 +328,7 @@ export default function Editor({ jobId, clip }) {
       const marks = [...new Set([0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
         .filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
       const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
-      const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations })
+      const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations, audio: s.audio, orig: s.orig })
       // Upload 8 at a time. Each lane has its own canvas so frames cannot mix.
       let next = 0, sent = 0
       await Promise.all(Array.from({ length: 8 }, async () => {
@@ -336,6 +391,19 @@ export default function Editor({ jobId, clip }) {
         <button type="button" className="btn-quiet" onClick={() => addItem({ type: 'text', text: 'your text', style: 'white', size: 70 })}>add text</button>
         <label className="btn-quiet cursor-pointer">add image / sticker<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={addImage} /></label>
       </div>
+      <label className="btn-quiet cursor-pointer inline-block">add music / sound<input type="file" accept="audio/*" className="hidden" onChange={addAudio} /></label>
+      {slider('original sound volume', 'orig', 0, 1, 0.1)}
+      {s.audio.map((a) => (
+        <div key={a.id} className="card p-3 space-y-1">
+          <p className="text-xs text-ink truncate">{a.name}</p>
+          {[['volume', 'vol', 1], ['fade in (s)', 'fadeIn', 5], ['fade out (s)', 'fadeOut', 5]].map(([label, k, max]) => (
+            <label key={k} className="block text-xs text-muted">{label}: {a[k].toFixed(1)}
+              <input type="range" className="w-full" min={0} max={max} step={0.1} value={a[k]} onChange={(ev) => editAudio(a.id, { [k]: Number(ev.target.value) })} />
+            </label>
+          ))}
+          <button type="button" className="btn-danger" onClick={() => setS((p) => ({ ...p, audio: p.audio.filter((x) => x.id !== a.id) }))}>remove sound</button>
+        </div>
+      ))}
       {item && (
         <div className="card p-3 space-y-2">
           {item.type === 'text' && <>
@@ -398,6 +466,9 @@ export default function Editor({ jobId, clip }) {
             label={g.map((w) => w.word).join(' ')} onDrag={(part, d) => retime(g, part, d)} />
         )))}
         {track('hook', s.hook.trim() && <Bar from={s.start + s.hookStart} to={s.start + Math.min(s.hookStart + s.hookSecs, length)} total={total} label={s.hook} onDrag={dragHook} />)}
+        {s.audio.map((a) => (
+          <div key={a.id}>{track('audio', <Bar from={a.from} to={a.to} total={total} label={a.name} onDrag={dragAudio(a)} />)}</div>
+        ))}
         {s.items.map((it) => (
           <div key={it.id} onPointerDownCapture={() => setPicked(it.id)}>
             {track(it.type, <Bar from={it.from} to={it.to} total={total} label={it.type === 'text' ? it.text : 'image'} onDrag={dragItem(it)} />)}
