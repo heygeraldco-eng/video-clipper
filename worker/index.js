@@ -96,12 +96,9 @@ async function jobDetail(env, id) {
       words: data.words,
       master_duration: data.master_duration,
       description: data.description_tiktok,
-      video: await viewUrl(env, `${base}/master.mp4`),
-      thumb: await viewUrl(env, `${base}/thumb.jpg`),
-      download: await presign(env, 'GET', `${base}/master.mp4`, {
-        expires: 6 * 3600,
-        query: { 'response-content-disposition': `attachment; filename="${id}_${c.id}.mp4"` },
-      }),
+      video: `/api/media/${id}/${c.id}/master.mp4`,
+      thumb: `/api/media/${id}/${c.id}/thumb.jpg`,
+      download: `/api/media/${id}/${c.id}/master.mp4?dl=1`,
     };
   }));
   return { id, clips };
@@ -125,6 +122,20 @@ async function api(request, env, url) {
     return json({ ok: true }, 200, { 'set-cookie': cookie });
   }
   if (!(await signedIn(request, env))) return fail(401, 'Please log in');
+
+  // Videos and thumbnails pass through here so Cloudflare can keep a copy: later plays and seeks cost Backblaze nothing.
+  const media = /^\/media\/(\d{8}-\d{6}-\d+)\/(clip_\d+)\/(master\.mp4|thumb\.jpg)$/.exec(path);
+  if (media && method === 'GET') {
+    const [, jobId, clipId, file] = media;
+    const headers = request.headers.get('range') ? { range: request.headers.get('range') } : {};
+    const r = await fetch(await viewUrl(env, `jobs/${jobId}/${clipId}/${file}`), { headers, cf: { cacheEverything: true, cacheTtl: 86400 } });
+    const out = new Headers();
+    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag']) if (r.headers.get(h)) out.set(h, r.headers.get(h));
+    out.set('cache-control', 'private, max-age=21600');
+    out.set('x-cache', r.headers.get('cf-cache-status') || 'none');
+    if (url.searchParams.get('dl')) out.set('content-disposition', `attachment; filename="${jobId}_${clipId}.mp4"`);
+    return new Response(r.body, { status: r.status, headers: out });
+  }
 
   if (path === '/jobs' && method === 'GET') return json({ jobs: await listJobs(env) });
 
