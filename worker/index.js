@@ -77,6 +77,11 @@ async function runStep(env, run) {
   return { step: current?.name || 'waiting for a runner', done: steps.filter((s) => s.status === 'completed').length, total: steps.length };
 }
 
+// The same link for 6 hours at a time, so the browser can reuse a video it already has instead of downloading it again.
+async function viewUrl(env, key) {
+  const now = new Date(Math.floor(Date.now() / 21600000) * 21600000);
+  return presign(env, 'GET', key, { expires: 43200, now, query: { 'response-cache-control': 'private, max-age=21600' } });
+}
 async function jobDetail(env, id) {
   const manifest = await readJson(env, `jobs/${id}/manifest.json`);
   if (!manifest) return null;
@@ -91,8 +96,8 @@ async function jobDetail(env, id) {
       words: data.words,
       master_duration: data.master_duration,
       description: data.description_tiktok,
-      video: await presign(env, 'GET', `${base}/master.mp4`, { expires: 6 * 3600 }),
-      thumb: await presign(env, 'GET', `${base}/thumb.jpg`, { expires: 6 * 3600 }),
+      video: await viewUrl(env, `${base}/master.mp4`),
+      thumb: await viewUrl(env, `${base}/thumb.jpg`),
       download: await presign(env, 'GET', `${base}/master.mp4`, {
         expires: 6 * 3600,
         query: { 'response-content-disposition': `attachment; filename="${id}_${c.id}.mp4"` },
