@@ -198,13 +198,13 @@ async function api(request, env, url) {
   if (au && method === 'GET') return json({ url: `/api/audio-file/${au[1]}` });
 
   if (path === '/exports' && method === 'POST') {
-    const { job, clip, start, end, durations, audio = [], orig = 1 } = await request.json().catch(() => ({}));
+    const { job, clip, start, end, durations, audio = [], orig = 1, sync = 0 } = await request.json().catch(() => ({}));
     if (!/^\d{8}-\d{6}-\d+$/.test(job) || !/^clip_\d+$/.test(clip) || !(start >= 0 && end > start) ||
         !Array.isArray(durations) || !durations.length || durations.length > 900 || !durations.every((d) => d > 0)) {
       return fail(400, 'Bad export request');
     }
     const num = (v, max) => Number.isFinite(v) && v >= 0 && v <= max;
-    if (!num(orig, 1) || !Array.isArray(audio) || audio.length > 20 || !audio.every((a) => /^\d+$/.test(a.asset) &&
+    if (!num(orig, 1) || !(Math.abs(sync) <= 1000) || !Array.isArray(audio) || audio.length > 20 || !audio.every((a) => /^\d+$/.test(a.asset) &&
         [a.from, a.to, a.offset, a.fadeIn, a.fadeOut].every((v) => num(v, 36000)) && num(a.vol, 1))) {
       return fail(400, 'Bad sound settings');
     }
@@ -220,9 +220,11 @@ async function api(request, env, url) {
       ids.push(a.asset);
     }
     let filter = '[0:v][1:v]overlay=0:0:eof_action=repeat,format=yuv420p[v]';
-    const mix = ids.length > 0 || orig !== 1;
+    const mix = ids.length > 0 || orig !== 1 || sync !== 0;
+    // sync > 0 delays the speech (use when the mouth lags the voice); sync < 0 brings it forward.
+    const nudge = sync > 0 ? `,adelay=${Math.round(sync)}:all=1` : sync < 0 ? `,atrim=start=${(-sync / 1000).toFixed(3)},asetpts=PTS-STARTPTS` : '';
     if (mix) {
-      filter += `;[0:a]aresample=48000,volume=${orig}[o];${chains.map((c) => `${c};`).join('')}[o]${ids.map((_, i) => `[s${i}]`).join('')}` +
+      filter += `;[0:a]aresample=48000,volume=${orig}${nudge}[o];${chains.map((c) => `${c};`).join('')}[o]${ids.map((_, i) => `[s${i}]`).join('')}` +
         `amix=inputs=${ids.length + 1}:duration=first:normalize=0,alimiter=limit=0.95:level=false[a]`;
     }
     const id = String(Date.now());

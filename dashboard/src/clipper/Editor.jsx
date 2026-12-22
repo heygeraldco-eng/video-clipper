@@ -86,7 +86,7 @@ export function loadImage(id) {
   return img.ready
 }
 export const defaultsFor = (clip) => ({ start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0, hookStyle: 'white',
-  items: [], audio: [], orig: 1, subs: true, y: 70, size: 76, colour: '#ffe600', font: 'Montserrat' })
+  items: [], audio: [], orig: 1, sync: 0, subs: true, y: 70, size: 76, colour: '#ffe600', font: 'Montserrat' })
 // The parts of an edit that make up a Look (style and position only, never text or timing of your own content).
 export const LOOK_KEYS = ['font', 'size', 'y', 'colour', 'subs', 'hookStyle', 'hookY', 'hookSize', 'hookSecs', 'hookStart']
 export const pickLook = (s) => Object.fromEntries(LOOK_KEYS.map((k) => [k, s[k]]))
@@ -107,7 +107,7 @@ export async function renderStart(jobId, clip, s, words, say) {
   const marks = [...new Set([0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
     .filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
   const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
-  const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations, audio: s.audio, orig: s.orig })
+  const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0 })
   // Upload 8 at a time. Each lane has its own canvas so frames cannot mix.
   let next = 0, sent = 0
   await Promise.all(Array.from({ length: 8 }, async () => {
@@ -477,6 +477,9 @@ export default function Editor({ jobId, clip, demo = false }) {
           <button type="button" className={chip} onClick={() => setS((p) => ({ ...p, end: clamp(video.current.currentTime, p.start + 3, total) }))}>End here</button>
         </div>
         <button type="button" className={`${chip} w-full`} onClick={() => setS((p) => ({ ...p, start: clip.in, end: clip.out }))}>Reset to the picked cut</button>
+        {cap('Fix lip sync')}
+        {slider('Voice delay (ms)', 'sync', -500, 500, 10)}
+        <p className="text-xs text-muted">Applied when you export, not in this preview. If the mouth lags behind the voice, move it right; if the mouth is ahead, move it left. Try 100 first.</p>
       </>)}
       {tool === 'media' && (<>
         {addLabel(<Plus size={16} />, 'Add image or sticker', <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={addImage} />)}
