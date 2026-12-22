@@ -540,17 +540,26 @@ def _run(cmd):
                    stderr=subprocess.PIPE, timeout=1800)
 
 
-def _run_segment(input_video, ss, dur, extra_inputs, graph, out_label, seg_path):
+def _run_segment(input_video, ss, dur, extra_inputs, graph, out_label, seg_path, fps):
     """Encode one scene. The clip is decoded on the card when it can
     (gpu_decode: the same frames, so the same segment) and on the CPU if that
     ffmpeg fails."""
+    # Exactly this scene's frames. Seeking to "ss" and stopping after "dur"
+    # seconds rounds on both ends and wrote an extra frame at many cuts, so the
+    # picture fell further behind the sound with every shot. Seek half a frame
+    # early, count the frames, and re-stamp them from zero.
+    frames = int(round(dur * fps))
+    seek = max(0.0, ss - 0.5 / fps)
+    graph = f"{graph};{out_label}setpts=N/({fps:.8f}*TB)[seg]"
+
     def build(on_gpu):
         on_gpu = on_gpu and gpu_decode.graph_ok(graph)
         return [
             "ffmpeg", "-y", "-loglevel", "error",
-            "-ss", f"{ss:.4f}", "-t", f"{dur:.4f}",
+            "-ss", f"{seek:.6f}",
             *gpu_decode.input_args(on_gpu), "-i", input_video, *extra_inputs,
-            "-filter_complex", gpu_decode.graph(graph, on_gpu), "-map", out_label,
+            "-filter_complex", gpu_decode.graph(graph, on_gpu), "-map", "[seg]",
+            "-frames:v", str(frames),
             *video_encode_args(QUALITY_FAST), "-an", seg_path,
         ]
 
@@ -615,7 +624,7 @@ def encode_scenes(input_video, specs, orig_w, orig_h, out_w, out_h, fps,
                 extra = ["-i", logo]
                 graph += ";" + m.watermark_filter(out_w, out_h, video="[v]", out="[vw]")
                 out_label = "[vw]"
-            _run_segment(input_video, ss, dur, extra, graph, out_label, seg_path)
+            _run_segment(input_video, ss, dur, extra, graph, out_label, seg_path, fps)
             segments.append(seg_path)
 
         list_path = os.path.join(workdir, "concat.txt")

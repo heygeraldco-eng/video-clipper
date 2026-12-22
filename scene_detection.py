@@ -291,12 +291,47 @@ def _detect_transnetv2(video_path, precomputed_frames=None, precomputed_fps=None
         bounds[-1] = (bounds[-1][0], total_frames)
 
     min_sec = float(os.environ.get("SCENE_MIN_SEC", "0.4"))
+    bounds = _snap_to_cuts(bounds, frames)
     bounds = _merge_short_scenes(bounds, fps, min_sec)
 
     scene_list = [(FrameTimecode(s, fps), FrameTimecode(e, fps))
                   for s, e in bounds]
     print(f"   🎬 Scene engine: TransNetV2 — {len(scene_list)} scenes")
     return scene_list, fps
+
+
+def _snap_to_cuts(bounds, frames, reach=3):
+    """Put each boundary on the first frame of the new picture, with no gaps.
+
+    TransNetV2's scenes can switch a frame late (the new shot is drawn with the
+    old shot's framing: a one-frame flash), and when several frames are flagged
+    the ones between two scenes are never rendered, so the picture runs ahead
+    of the sound. ``bounds`` have exclusive ends; the result is contiguous."""
+    if len(bounds) <= 1:
+        return bounds
+    small = np.asarray(frames, dtype=np.int16)
+    n = len(small)
+    out = [tuple(bounds[0])]
+    for s, e in bounds[1:]:
+        prev_start, prev_end = out[-1]
+        lo = max(prev_start + 1, min(prev_end, s) - reach, 1)
+        hi = min(e - 1, max(prev_end, s) + reach, n - 1)
+        cut = max(s, prev_start + 1)  # dissolve or no clear cut
+        if hi >= lo:
+            first = max(1, lo - 4)
+            last = min(n - 1, hi + 4)
+            diff = {k: float(np.abs(small[k] - small[k - 1]).mean())
+                    for k in range(first, last + 1)}
+            best = max(range(lo, hi + 1), key=diff.__getitem__)
+            usual = float(np.median([v for k, v in diff.items() if k != best] or [0]))
+            if diff[best] > 10 and diff[best] > 2.5 * usual:
+                cut = best
+        if cut >= e:
+            out[-1] = (prev_start, e)
+            continue
+        out[-1] = (prev_start, cut)
+        out.append((cut, e))
+    return out
 
 
 def _merge_short_scenes(bounds, fps, min_sec):
