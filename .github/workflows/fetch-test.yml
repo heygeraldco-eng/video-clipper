@@ -1,7 +1,7 @@
-# Only answers one question: can GitHub download from this link?
-# Uses no secrets, saves nothing, and does not touch the clipper.
+# Only answers one question: can GitHub download from this link for free?
+# Tries three free routes. Uses no secrets, saves nothing, does not touch the clipper.
 name: Fetch test
-run-name: Fetch test
+run-name: Fetch test (free routes)
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ on:
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       URL: ${{ inputs.video_url }}
     steps:
@@ -22,30 +22,67 @@ jobs:
           sudo apt-get update && sudo apt-get install -y ffmpeg
           pip install -U --pre "yt-dlp[default,curl-cffi]"
 
-      - name: Try to download
+      - name: Start Cloudflare WARP (free)
+        continue-on-error: true
         run: |
-          Y=(yt-dlp --no-playlist --js-runtimes node)
-          SMALL='bv*[height<=360]+ba/b[height<=360]/w'
-          FULL='bv*[height<=1080]+ba/b[height<=1080]/b'
+          curl -fsSL https://pkg.cloudflareclient.com/pubkey.gpg | sudo gpg --yes --dearmor -o /usr/share/keyrings/cloudflare-warp.gpg
+          echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/cloudflare-client.list
+          sudo apt-get update && sudo apt-get install -y cloudflare-warp
+          sleep 5
+          warp-cli --accept-tos registration new
+          warp-cli --accept-tos mode proxy
+          warp-cli --accept-tos connect
+          sleep 10
+          # ffmpeg needs an HTTP proxy; fall back to SOCKS if WARP does not offer one
+          for P in http://127.0.0.1:40000 socks5h://127.0.0.1:40000; do
+            if curl -s --max-time 20 -x "$P" https://www.cloudflare.com/cdn-cgi/trace | grep -qE "warp=(on|plus)"; then
+              echo "WARP_PROXY=$P" >> "$GITHUB_ENV"; echo "WARP is on: $P"; exit 0
+            fi
+          done
+          echo "WARP did not connect"; exit 1
+
+      - name: Write the test helper
+        run: |
+          cat > route.sh <<'SH'
+          # usage: route.sh "name" [extra yt-dlp options]
+          NAME="$1"; shift
+          Y=(timeout 900 yt-dlp --no-playlist --js-runtimes node "$@")
           report() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
-
-          if "${Y[@]}" --skip-download --print "%(extractor)s | %(duration_string)s | %(title)s" -- "$URL" > info.txt; then
-            report "1. Read the video details: PASS ($(cat info.txt))"
-          else
-            report "1. Read the video details: FAIL"
+          rm -f small.* part.*
+          report "### $NAME"
+          if ! "${Y[@]}" --skip-download --print "%(duration_string)s | %(title)s" -- "$URL" > info.txt; then
+            report "Read details: FAIL"; exit 0
           fi
-
+          report "Read details: PASS ($(cat info.txt))"
           T=$(date +%s)
-          if "${Y[@]}" -f "$SMALL" -o "small.%(ext)s" -- "$URL"; then
-            report "2. Small copy of the whole video: PASS ($(du -ch small.* | tail -1 | cut -f1), $(( $(date +%s) - T )) seconds)"
+          if "${Y[@]}" -f 'bv*[height<=360]+ba/b[height<=360]/w' -o "small.%(ext)s" -- "$URL"; then
+            report "Small copy of whole video: PASS ($(du -ch small.* | tail -1 | cut -f1), $(( $(date +%s) - T )) s)"
           else
-            report "2. Small copy of the whole video: FAIL"
+            report "Small copy of whole video: FAIL"
           fi
-
           T=$(date +%s)
-          if "${Y[@]}" -f "$FULL" --download-sections "*00:10:00-00:10:30" -o "part.%(ext)s" -- "$URL" && ls part.* >/dev/null 2>&1; then
+          if "${Y[@]}" -f 'bv*[height<=1080]+ba/b[height<=1080]/b' --download-sections "*00:10:00-00:10:30" -o "part.%(ext)s" -- "$URL" && ls part.* >/dev/null 2>&1; then
             F=$(ls part.* | head -1)
-            report "3. 30 seconds in full quality: PASS ($(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 "$F" | head -1)p, $(du -h "$F" | cut -f1), $(( $(date +%s) - T )) seconds)"
+            report "30 s in full quality: PASS ($(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 "$F" | head -1)p, $(( $(date +%s) - T )) s)"
           else
-            report "3. 30 seconds in full quality: FAIL"
+            report "30 s in full quality: FAIL"
           fi
+          SH
+
+      - name: "Route 1: WARP only"
+        if: env.WARP_PROXY != ''
+        run: bash route.sh "Route 1 - WARP only" --proxy "$WARP_PROXY"
+
+      - name: Start the PO token helper (free)
+        run: |
+          pip install bgutil-ytdlp-pot-provider==2.0.2
+          docker run -d --init --network host --name pot brainicism/bgutil-ytdlp-pot-provider:2.0.2
+          sleep 10
+          docker logs pot
+
+      - name: "Route 2: PO token only"
+        run: bash route.sh "Route 2 - PO token only" --extractor-args "youtube:player_client=default,mweb"
+
+      - name: "Route 3: WARP + PO token"
+        if: env.WARP_PROXY != ''
+        run: bash route.sh "Route 3 - WARP + PO token" --proxy "$WARP_PROXY" --extractor-args "youtube:player_client=default,mweb"
