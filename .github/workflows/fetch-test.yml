@@ -1,0 +1,51 @@
+# Only answers one question: can GitHub download from this link?
+# Uses no secrets, saves nothing, and does not touch the clipper.
+name: Fetch test
+run-name: Fetch test
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: "Link to one past stream or video"
+        required: true
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      URL: ${{ inputs.video_url }}
+    steps:
+      - name: Install tools
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          pip install -U --pre "yt-dlp[default,curl-cffi]"
+
+      - name: Try to download
+        run: |
+          Y=(yt-dlp --no-playlist --js-runtimes node)
+          SMALL='bv*[height<=360]+ba/b[height<=360]/w'
+          FULL='bv*[height<=1080]+ba/b[height<=1080]/b'
+          report() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+
+          if "${Y[@]}" --skip-download --print "%(extractor)s | %(duration_string)s | %(title)s" -- "$URL" > info.txt; then
+            report "1. Read the video details: PASS ($(cat info.txt))"
+          else
+            report "1. Read the video details: FAIL"
+          fi
+
+          T=$(date +%s)
+          if "${Y[@]}" -f "$SMALL" -o "small.%(ext)s" -- "$URL"; then
+            report "2. Small copy of the whole video: PASS ($(du -ch small.* | tail -1 | cut -f1), $(( $(date +%s) - T )) seconds)"
+          else
+            report "2. Small copy of the whole video: FAIL"
+          fi
+
+          T=$(date +%s)
+          if "${Y[@]}" -f "$FULL" --download-sections "*00:10:00-00:10:30" -o "part.%(ext)s" -- "$URL" && ls part.* >/dev/null 2>&1; then
+            F=$(ls part.* | head -1)
+            report "3. 30 seconds in full quality: PASS ($(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 "$F" | head -1)p, $(du -h "$F" | cut -f1), $(( $(date +%s) - T )) seconds)"
+          else
+            report "3. 30 seconds in full quality: FAIL"
+          fi
