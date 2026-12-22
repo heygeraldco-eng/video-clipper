@@ -1,5 +1,5 @@
 # Only answers one question: can GitHub download from this link for free?
-# Tries three free routes. Uses no secrets, saves nothing, does not touch the clipper.
+# Tries direct and Cloudflare WARP, plus the PO token routes for YouTube. Uses no secrets, saves nothing, does not touch the clipper.
 name: Fetch test
 run-name: Fetch test (free routes)
 
@@ -47,6 +47,8 @@ jobs:
           # usage: route.sh "name" [extra yt-dlp options]
           NAME="$1"; shift
           Y=(timeout 900 yt-dlp --no-playlist --js-runtimes node "$@")
+          # Kick rejects downloads that do not look like a real browser
+          [[ "$URL" == *kick.com* ]] && Y+=(--impersonate chrome)
           report() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
           rm -f small.* part.*
           report "### $NAME"
@@ -73,7 +75,11 @@ jobs:
         if: env.WARP_PROXY != ''
         run: bash route.sh "Route 1 - WARP only" --proxy "$WARP_PROXY"
 
-      - name: Start the PO token helper (free)
+      - name: "Direct (no tricks)"
+        run: bash route.sh "Direct from GitHub"
+
+      - name: Start the PO token helper (YouTube only)
+        if: contains(env.URL, 'youtu')
         run: |
           pip install bgutil-ytdlp-pot-provider==2.0.2
           docker run -d --init --network host --name pot brainicism/bgutil-ytdlp-pot-provider:2.0.2
@@ -81,8 +87,9 @@ jobs:
           docker logs pot
 
       - name: "Route 2: PO token only"
+        if: contains(env.URL, 'youtu')
         run: bash route.sh "Route 2 - PO token only" --extractor-args "youtube:player_client=default,mweb"
 
       - name: "Route 3: WARP + PO token"
-        if: env.WARP_PROXY != ''
+        if: env.WARP_PROXY != '' && contains(env.URL, 'youtu')
         run: bash route.sh "Route 3 - WARP + PO token" --proxy "$WARP_PROXY" --extractor-args "youtube:player_client=default,mweb"
