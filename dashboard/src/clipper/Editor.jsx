@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, Download, Image as ImageIcon, Layers, Music, Pause, Play, Plus, Redo2, Scissors, Sparkles, Subtitles, Trash2, Type, Undo2, Zap } from 'lucide-react'
 import { api, upload } from './api'
 
 // One draw function makes both the preview and the exported overlay, so they match.
@@ -74,22 +75,6 @@ function draw(ctx, t, s, caps, imgs) {
 }
 
 // Drag a bar to move it, or its edge handles to resize. Times are seconds in the master.
-function Bar({ from, to, total, label, onDrag }) {
-  const down = (part) => (e) => {
-    e.stopPropagation(); e.preventDefault()
-    const width = e.target.closest('[data-track]').getBoundingClientRect().width, x = e.clientX
-    const move = (m) => onDrag(part, ((m.clientX - x) / width) * total, from, to)
-    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
-    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up)
-  }
-  const edge = (part, side) => <span onPointerDown={down(part)} className={`absolute inset-y-0 ${side} w-3 cursor-ew-resize bg-white/60`} />
-  return (
-    <div onPointerDown={down('move')} className="absolute inset-y-0 rounded overflow-hidden bg-indigo-600 text-white text-[11px] px-4 leading-8 whitespace-nowrap cursor-grab touch-none"
-      style={{ left: `${(from / total) * 100}%`, width: `${((to - from) / total) * 100}%` }}>
-      {edge('from', 'left-0')}{label}{edge('to', 'right-0')}
-    </div>
-  )
-}
 // ---- shared by the editor and batch export ----
 const IMGS = {}
 export function loadImage(id) {
@@ -148,9 +133,34 @@ export async function renderWait(jobId, clip, id) {
   throw new Error('Still not finished. Check GitHub Actions.')
 }
 
+function Bar({ from, to, total, label, onDrag, color = 'bg-indigo-600', selected, onSelect, bg }) {
+  const down = (part) => (e) => {
+    e.stopPropagation(); e.preventDefault()
+    onSelect?.()
+    const width = e.target.closest('[data-track]').getBoundingClientRect().width, x = e.clientX
+    const move = (m) => onDrag(part, ((m.clientX - x) / width) * total, from, to)
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up)
+  }
+  const edge = (part, side) => (
+    <span onPointerDown={down(part)} className={`absolute inset-y-0 ${side} z-10 flex w-3.5 cursor-ew-resize items-center justify-center bg-white/70 hover:bg-white`}>
+      <i className="h-3 w-0.5 rounded bg-black/50" />
+    </span>
+  )
+  return (
+    <div onPointerDown={down('move')} className={`absolute inset-y-0 cursor-grab touch-none overflow-hidden rounded-md px-5 text-[11px] font-medium leading-9 whitespace-nowrap text-white ${color} ${selected ? 'ring-2 ring-white' : ''}`}
+      style={{ left: `${(from / total) * 100}%`, width: `${((to - from) / total) * 100}%`, ...(bg ? { backgroundImage: `linear-gradient(rgba(0,0,0,.4),rgba(0,0,0,.4)), url(${bg})`, backgroundSize: 'auto 100%' } : {}) }}>
+      {edge('from', 'left-0')}{label}{edge('to', 'right-0')}
+    </div>
+  )
+}
+
 const clamp = (v, a, b) => Math.round(Math.min(Math.max(v, a), b) * 10) / 10
 
-export default function Editor({ jobId, clip }) {
+const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
+
+export default function Editor({ jobId, clip, demo = false }) {
+  const call = demo ? async (p, m) => (p === '/looks' && !m ? { looks: [] } : p.startsWith('/edits') && !m ? { edit: null } : { ok: true }) : api
   const video = useRef(null)
   const canvas = useRef(null)
   const [s, setS] = useState(defaultsFor(clip))
@@ -158,6 +168,7 @@ export default function Editor({ jobId, clip }) {
   const [status, setStatus] = useState('')
   const [link, setLink] = useState('')
   const playhead = useRef(null)
+  const timeRef = useRef(null)
   const loaded = useRef(false)
   const hist = useRef({ list: [], i: -1 })
   const pending = useRef(null)
@@ -169,7 +180,7 @@ export default function Editor({ jobId, clip }) {
   const save = (snap) => {
     pending.current = null
     setSaved('saving')
-    api(path, 'PUT', JSON.parse(snap)).then(() => setSaved('saved'), (err) => setSaved(`not saved: ${err.message}`))
+    call(path, 'PUT', JSON.parse(snap)).then(() => setSaved('saved'), (err) => setSaved(`not saved: ${err.message}`))
   }
   const commit = () => {
     const snap = pending.current
@@ -187,7 +198,7 @@ export default function Editor({ jobId, clip }) {
     setS(snap.s); setWords(snap.words); save(h.list[h.i])
   }
   useEffect(() => {
-    api(path).then(({ edit }) => {
+    call(path).then(({ edit }) => {
       const next = { s: { ...s, ...edit?.s }, words: edit?.words || words }
       setS(next.s); setWords(next.words)
       hist.current = { list: [JSON.stringify(next)], i: 0 }
@@ -223,6 +234,111 @@ export default function Editor({ jobId, clip }) {
   // Words inside the trim, timed from the new start. n is the word's place in the full list.
   const captions = () => captionsOf(s, words)
 
+  const imgs = { current: IMGS }
+  const [picked, setPicked] = useState(null)
+  const item = s.items.find((it) => it.id === picked)
+  const editItem = (id, change) => setS((p) => ({ ...p, items: p.items.map((it) => (it.id === id ? { ...it, ...change } : it)) }))
+  const addItem = (extra) => {
+    const at = video.current.currentTime
+    const from = clamp(at >= s.start && at < s.end - 0.5 ? at : s.start, 0, total)
+    const it = { id: `${Date.now()}`, x: 50, y: 45, rot: 0, from, to: clamp(from + 3, 0, s.end), ...extra }
+    setS((p) => ({ ...p, items: [...p.items, it] })); setPicked(it.id)
+  }
+  useEffect(() => { s.items.forEach((it) => it.asset && loadImage(it.asset).catch(() => setStatus('An image did not load.'))) }, [s.items])
+  const addImage = async (ev) => {
+    const file = ev.target.files[0]
+    ev.target.value = ''
+    if (!file) return
+    if (demo) return setStatus('Uploads are off in the design preview.')
+    try {
+      setStatus('Adding image')
+      const bmp = await createImageBitmap(file)
+      const k = Math.min(1, 1080 / Math.max(bmp.width, bmp.height))
+      const c = Object.assign(document.createElement('canvas'), { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) })
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height)
+      const { id } = await call('/assets', 'POST', { data: c.toDataURL('image/png') })
+      addItem({ type: 'image', asset: id, size: 40 }); setStatus('')
+    } catch (err) { setStatus(`Image not added: ${err.message}`) }
+  }
+  // Press on a text or image to drag it; press anywhere else to play or pause.
+  const press = (ev) => {
+    const r = canvas.current.getBoundingClientRect(), v = video.current
+    const px = ((ev.clientX - r.left) / r.width) * W, py = ((ev.clientY - r.top) / r.height) * H
+    const hit = [...s.items].reverse().find((it) => {
+      if (v.currentTime < it.from || v.currentTime >= it.to) return false
+      const img = imgs.current[it.asset]
+      const w = it.type === 'image' ? (W * it.size) / 100 : Math.min(W - 140, it.text.length * it.size * 0.6)
+      const h = it.type === 'image' ? (w * (img?.height || 1)) / (img?.width || 1) : it.size * 1.5
+      return Math.abs(px - (W * it.x) / 100) < w / 2 && Math.abs(py - (H * it.y) / 100) < h / 2
+    })
+    if (!hit) { if (v.paused) v.play(); else v.pause(); return }
+    setPicked(hit.id); v.pause()
+    const x = ev.clientX, y = ev.clientY
+    const move = (m) => editItem(hit.id, { x: clamp(hit.x + ((m.clientX - x) / r.width) * 100, 0, 100), y: clamp(hit.y + ((m.clientY - y) / r.height) * 100, 0, 100) })
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up)
+  }
+  const dragItem = (it) => (part, d, a, b) => {
+    if (part === 'from') editItem(it.id, { from: clamp(a + d, 0, b - 0.3) })
+    else if (part === 'to') editItem(it.id, { to: clamp(b + d, a + 0.3, total) })
+    else { const from = clamp(a + d, 0, total - (b - a)); editItem(it.id, { from, to: from + b - a }) }
+  }
+
+  const players = useRef({})
+  const editAudio = (id, change) => setS((p) => ({ ...p, audio: p.audio.map((a) => (a.id === id ? { ...a, ...change } : a)) }))
+  useEffect(() => {
+    s.audio.forEach((a) => {
+      if (players.current[a.asset]) return
+      const el = new Audio()
+      players.current[a.asset] = el
+      call(`/audio/${a.asset}`).then(({ url }) => { el.src = url }, () => setStatus('A sound did not load. Reload the page.'))
+    })
+  }, [s.audio])
+  useEffect(() => () => Object.values(players.current).forEach((el) => el.pause()), [])
+  // Keep each sound in step with the video. Two bars using one file share a player.
+  const syncAudio = (v) => {
+    v.volume = s.orig
+    const live = new Set()
+    for (const a of s.audio) {
+      const el = players.current[a.asset], t = v.currentTime
+      if (!el?.src || v.paused || t < a.from || t >= a.to || t < s.start || t >= s.end) continue
+      live.add(el)
+      const want = a.offset + t - a.from
+      if (Math.abs(el.currentTime - want) > 0.3) el.currentTime = want
+      const fade = Math.min(1, a.fadeIn ? (t - a.from) / a.fadeIn : 1, a.fadeOut ? (Math.min(a.to, s.end) - t) / a.fadeOut : 1)
+      el.volume = Math.max(0, a.vol * fade)
+      if (el.paused) el.play().catch(() => {})
+    }
+    Object.values(players.current).forEach((el) => { if (!live.has(el) && !el.paused) el.pause() })
+  }
+  const addAudio = async (ev) => {
+    const file = ev.target.files[0]
+    ev.target.value = ''
+    if (!file) return
+    if (demo) return setStatus('Uploads are off in the design preview.')
+    try {
+      if (file.size > 50e6) throw new Error('the file is over 50 MB')
+      setStatus('Adding sound')
+      const local = URL.createObjectURL(file)
+      const dur = await new Promise((res, rej) => { const el = new Audio(local); el.onloadedmetadata = () => res(el.duration); el.onerror = () => rej(new Error('the browser cannot read it')) })
+      URL.revokeObjectURL(local)
+      const { id, url } = await call('/audio', 'POST')
+      await upload(url, file, () => {})
+      const at = video.current.currentTime
+      const from = clamp(at >= s.start && at < s.end - 0.5 ? at : s.start, 0, total)
+      setS((p) => ({ ...p, audio: [...p.audio, { id: `${Date.now()}`, asset: id, name: file.name, dur, offset: 0, from, to: Math.min(p.end, from + dur), vol: 0.5, fadeIn: 0, fadeOut: 1 }] }))
+      setStatus('')
+    } catch (err) { setStatus(`Sound not added: ${err.message}`) }
+  }
+  // Left edge trims the start of the sound, right edge the end.
+  const dragAudio = (a) => (part, d) => {
+    if (part === 'from') {
+      const k = Math.min(Math.max(d, -a.offset, -a.from), a.to - a.from - 0.3)
+      editAudio(a.id, { from: a.from + k, offset: a.offset + k })
+    } else if (part === 'to') editAudio(a.id, { to: Math.min(Math.max(a.to + d, a.from + 0.3), a.from + a.dur - a.offset, total) })
+    else { const from = clamp(a.from + d, 0, total - (a.to - a.from)); editAudio(a.id, { from, to: from + a.to - a.from }) }
+  }
+
   const editWord = (n, change) => setWords((p) => p.map((w, i) => (i === n ? { ...w, ...change } : w)))
   // Move a whole line, or set where it starts or ends. `words` is as it was when the drag began.
   const retime = (g, part, d) => {
@@ -251,6 +367,7 @@ export default function Editor({ jobId, clip }) {
       if (v && canvas.current) {
         if (!v.paused && v.currentTime >= s.end) { v.pause(); v.currentTime = s.start }
         syncAudio(v)
+        if (timeRef.current) timeRef.current.textContent = `${fmt(Math.max(0, v.currentTime - s.start))} / ${fmt(s.end - s.start)}`
         playhead.current.style.left = `${(v.currentTime / total) * 100}%`
         draw(canvas.current.getContext('2d'), Math.max(0, v.currentTime - s.start), s, caps, imgs.current)
       }
@@ -262,6 +379,7 @@ export default function Editor({ jobId, clip }) {
 
   const exportClip = async () => {
     setLink('')
+    if (demo) return setStatus('This is only a design preview. Open a real clip to export.')
     try {
       const id = await renderStart(jobId, clip, s, words, setStatus)
       setLink(await renderWait(jobId, clip, id)); setStatus('Ready')
@@ -270,147 +388,279 @@ export default function Editor({ jobId, clip }) {
 
   const [looks, setLooks] = useState([])
   const [look, setLook] = useState('')
-  useEffect(() => { api('/looks').then((d) => setLooks(d.looks), () => {}) }, [])
-  const storeLooks = (next) => { setLooks(next); api('/looks', 'PUT', next).catch((err) => setStatus(`Looks not saved: ${err.message}`)) }
+  useEffect(() => { call('/looks').then((d) => setLooks(d.looks), () => {}) }, [])
+  const storeLooks = (next) => { setLooks(next); call('/looks', 'PUT', next).catch((err) => setStatus(`Looks not saved: ${err.message}`)) }
   const saveLook = () => {
     const name = window.prompt('Name this Look (same name replaces it)')?.trim()
     if (name) { storeLooks([...looks.filter((l) => l.name !== name), { name, v: pickLook(s) }]); setLook(name) }
   }
 
-  const slider = (label, k, min, max, step = 1) => (
-    <label className="block text-xs text-muted">{label}: {Number(s[k]).toFixed(step < 1 ? 1 : 0)}
-      <input type="range" className="w-full" min={min} max={max} step={step} value={s[k]} onChange={set(k)} />
+
+  // ---------- look and layout ----------
+  const [tool, setTool] = useState('clip')
+  const [sheet, setSheet] = useState(false)   // phone: tool panel replaces the timeline while open
+  const [playing, setPlaying] = useState(false)
+  const busy = /^(Preparing|Uploading|Rendering)/.test(status)
+  const field = 'w-full rounded-md border border-white/10 bg-paper3 px-2 py-1.5 text-sm text-ink outline-none focus:border-brass'
+  const chip = 'inline-flex items-center justify-center gap-1.5 rounded-md bg-paper3 px-3 py-1.5 text-xs text-ink2 hover:bg-white/10 disabled:opacity-40'
+  const cap = (t) => <p className="pt-1 text-[11px] font-medium uppercase tracking-wide text-muted">{t}</p>
+  const TOOLS = [['clip', 'Clip', Scissors], ['media', 'Media', ImageIcon], ['audio', 'Audio', Music], ['text', 'Text', Type], ['subs', 'Captions', Subtitles], ['hook', 'Hook', Zap], ['looks', 'Looks', Sparkles]]
+  const pick = (id) => { setTool(id); setSheet(true) }
+  const select = (id, itemId) => () => { setTool(id); if (itemId) setPicked(itemId) }
+  const togglePlay = () => {
+    const v = video.current
+    if (!v) return
+    if (v.paused) { if (v.currentTime < s.start || v.currentTime >= s.end - 0.05) v.currentTime = s.start; v.play() } else v.pause()
+  }
+  useEffect(() => {
+    const key = (ev) => {
+      if (/INPUT|TEXTAREA|SELECT/.test(ev.target.tagName)) return
+      if (ev.code === 'Space') { ev.preventDefault(); togglePlay() }
+      else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'z') { ev.preventDefault(); step(ev.shiftKey ? 1 : -1) }
+    }
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  })
+
+  const slider = (name, k, min, max, step = 1) => (
+    <label className="block text-xs text-ink2">{name}<span className="float-right text-muted">{Number(s[k]).toFixed(step < 1 ? 1 : 0)}</span>
+      <input type="range" className="w-full accent-orange-400" min={min} max={max} step={step} value={s[k]} onChange={set(k)} />
     </label>
   )
-  const busy = /^(Preparing|Uploading|Rendering)/.test(status)
-
-  const track = (name, children) => (
-    <div className="flex items-center gap-2">
-      <span className="w-14 shrink-0 text-xs text-muted">{name}</span>
-      <div data-track className="relative h-8 grow rounded bg-black/10"
-        onPointerDown={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); video.current.currentTime = ((ev.clientX - r.left) / r.width) * total }}>{children}</div>
+  const swatches = (value, onPick) => (
+    <div className="flex flex-wrap gap-2">
+      {Object.entries(HOOKS).map(([k, [box, ink]]) => (
+        <button key={k} type="button" onClick={() => onPick(k)} aria-label={`${k} style`}
+          className={`h-10 w-14 rounded-md border text-sm font-bold ${value === k ? 'border-brass ring-1 ring-brass' : 'border-white/10'}`}
+          style={{ background: box || '#2a2a2e', color: ink, WebkitTextStroke: box ? undefined : '0.6px #000' }}>Aa</button>
+      ))}
+    </div>
+  )
+  const addLabel = (icon, text, input) => (
+    <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-white/20 py-4 text-sm text-ink2 hover:border-brass hover:text-ink">
+      {icon}{text}{input}
+    </label>
+  )
+  const itemList = (type, nameOf) => s.items.filter((it) => it.type === type).map((it, i) => (
+    <button key={it.id} type="button" onClick={() => setPicked(it.id)}
+      className={`flex w-full items-center gap-2 rounded-md bg-paper3 px-2 py-1.5 text-left text-sm text-ink2 ${picked === it.id ? 'ring-1 ring-brass' : ''}`}>
+      {type === 'image' && IMGS[it.asset]?.src ? <img src={IMGS[it.asset].src} alt="" className="h-8 w-8 rounded object-contain bg-black/40" /> : null}
+      <span className="truncate">{nameOf(it, i)}</span>
+    </button>
+  ))
+  const itemPanel = (type) => item?.type === type && (
+    <div className="space-y-2 rounded-lg bg-paper3/60 p-3">
+      {type === 'text' && (<>
+        <input className={field} value={item.text} onChange={(ev) => editItem(item.id, { text: ev.target.value })} />
+        {swatches(item.style, (k) => editItem(item.id, { style: k }))}
+      </>)}
+      {[['Size', 'size', type === 'text' ? 30 : 5, type === 'text' ? 200 : 100], ['Rotate', 'rot', -180, 180], ['Left to right', 'x', 0, 100], ['Top to bottom', 'y', 0, 100]].map(([name, k, min, max]) => (
+        <label key={k} className="block text-xs text-ink2">{name}<span className="float-right text-muted">{Math.round(item[k])}</span>
+          <input type="range" className="w-full accent-orange-400" min={min} max={max} value={item[k]} onChange={(ev) => editItem(item.id, { [k]: Number(ev.target.value) })} />
+        </label>
+      ))}
+      <div className="flex gap-2">
+        <button type="button" className={chip} onClick={() => addItem({ ...item, id: `${Date.now()}`, y: Math.min(100, item.y + 8) })}>Duplicate</button>
+        <button type="button" className={chip} onClick={() => setS((p) => ({ ...p, items: [...p.items.filter((it) => it.id !== item.id), item] }))}>To front</button>
+        <button type="button" className={`${chip} !text-danger`} onClick={() => setS((p) => ({ ...p, items: p.items.filter((it) => it.id !== item.id) }))}><Trash2 size={13} />Delete</button>
+      </div>
     </div>
   )
 
-  return (
-    <div className="max-w-6xl mx-auto p-4 space-y-4">
-      <div className="flex items-center gap-3">
-        <a className="btn-quiet" href="#">back</a>
-        <span className="grow text-sm text-ink truncate">{clip.title}</span>
-        <span className="text-xs text-muted">{saved}</span>
-        <button type="button" className="btn-quiet" onClick={() => step(-1)}>undo</button>
-        <button type="button" className="btn-quiet" onClick={() => step(1)}>redo</button>
-      </div>
-      <div className="grid gap-4 md:grid-cols-2">
-        <div className="space-y-2 text-center">
-          <div className="relative mx-auto aspect-[9/16] h-[55vh] bg-black">
-            <video ref={video} src={clip.video} playsInline className="absolute inset-0 w-full h-full"
-              onLoadedMetadata={(ev) => { ev.target.currentTime = s.start }} />
-            <canvas ref={canvas} width={W} height={H} className="absolute inset-0 w-full h-full touch-none cursor-pointer" onPointerDown={press} />
-          </div>
-          <button type="button" className="btn-quiet" onClick={() => { const v = video.current; v.currentTime = s.start; v.play() }}>play from start</button>
-          <span className="ml-2 text-xs text-muted">{length.toFixed(1)} s</span>
+  const panel = (
+    <div className="space-y-3">
+      {tool === 'clip' && (<>
+        <p className="text-sm text-ink">Clip length <b>{length.toFixed(1)} s</b></p>
+        <p className="text-xs text-muted">{s.start.toFixed(1)} s of spare footage before the clip, {(total - s.end).toFixed(1)} s after. Drag the ends of the Clip bar on the timeline to trim or extend.</p>
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className={chip} onClick={() => setS((p) => ({ ...p, start: clamp(video.current.currentTime, 0, p.end - 3) }))}>Start here</button>
+          <button type="button" className={chip} onClick={() => setS((p) => ({ ...p, end: clamp(video.current.currentTime, p.start + 3, total) }))}>End here</button>
         </div>
-        <div className="space-y-3 md:max-h-[62vh] md:overflow-y-auto">
-      <div className="card p-3 space-y-2">
-        <p className="text-xs text-muted">Looks (subtitle and hook style)</p>
+        <button type="button" className={`${chip} w-full`} onClick={() => setS((p) => ({ ...p, start: clip.in, end: clip.out }))}>Reset to the picked cut</button>
+      </>)}
+      {tool === 'media' && (<>
+        {addLabel(<Plus size={16} />, 'Add image or sticker', <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={addImage} />)}
+        {itemList('image', (it, i) => `Image ${i + 1}`)}
+        {itemPanel('image')}
+      </>)}
+      {tool === 'audio' && (<>
+        {addLabel(<Plus size={16} />, 'Add music or sound', <input type="file" accept="audio/*" className="hidden" onChange={addAudio} />)}
+        {slider('Original sound', 'orig', 0, 1, 0.1)}
+        {s.audio.map((a) => (
+          <div key={a.id} className="space-y-1 rounded-lg bg-paper3/60 p-3">
+            <p className="truncate text-xs text-ink">{a.name}</p>
+            {[['Volume', 'vol', 1], ['Fade in', 'fadeIn', 5], ['Fade out', 'fadeOut', 5]].map(([name, k, max]) => (
+              <label key={k} className="block text-xs text-ink2">{name}<span className="float-right text-muted">{a[k].toFixed(1)}</span>
+                <input type="range" className="w-full accent-orange-400" min={0} max={max} step={0.1} value={a[k]} onChange={(ev) => editAudio(a.id, { [k]: Number(ev.target.value) })} />
+              </label>
+            ))}
+            <button type="button" className={`${chip} !text-danger`} onClick={() => setS((p) => ({ ...p, audio: p.audio.filter((x) => x.id !== a.id) }))}><Trash2 size={13} />Remove</button>
+          </div>
+        ))}
+      </>)}
+      {tool === 'text' && (<>
+        {addLabel(<Plus size={16} />, 'Add text', <button type="button" className="hidden" onClick={() => addItem({ type: 'text', text: 'your text', style: 'white', size: 70 })} />)}
+        {itemList('text', (it) => it.text)}
+        {itemPanel('text')}
+      </>)}
+      {tool === 'subs' && (<>
+        <label className="flex items-center justify-between text-sm text-ink">Show captions
+          <input type="checkbox" className="h-4 w-4 accent-orange-400" checked={s.subs} onChange={set('subs')} />
+        </label>
+        {cap('Font')}
         <div className="flex flex-wrap gap-2">
-          <select className="input-field !w-40" value={look} onChange={(ev) => setLook(ev.target.value)} aria-label="saved looks"><option value="">choose a Look</option>{looks.map((l) => <option key={l.name}>{l.name}</option>)}</select>
-          <button type="button" className="btn-quiet" disabled={!look} onClick={() => setS((p) => ({ ...p, ...looks.find((l) => l.name === look).v }))}>apply</button>
-          <button type="button" className="btn-quiet" onClick={saveLook}>save current as Look</button>
-          <button type="button" className="btn-danger" disabled={!look} onClick={() => { storeLooks(looks.filter((l) => l.name !== look)); setLook('') }}>delete</button>
-        </div>
-      </div>
-      <div className="flex gap-2">
-        <button type="button" className="btn-quiet" onClick={() => addItem({ type: 'text', text: 'your text', style: 'white', size: 70 })}>add text</button>
-        <label className="btn-quiet cursor-pointer">add image / sticker<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={addImage} /></label>
-      </div>
-      <label className="btn-quiet cursor-pointer inline-block">add music / sound<input type="file" accept="audio/*" className="hidden" onChange={addAudio} /></label>
-      {slider('original sound volume', 'orig', 0, 1, 0.1)}
-      {s.audio.map((a) => (
-        <div key={a.id} className="card p-3 space-y-1">
-          <p className="text-xs text-ink truncate">{a.name}</p>
-          {[['volume', 'vol', 1], ['fade in (s)', 'fadeIn', 5], ['fade out (s)', 'fadeOut', 5]].map(([label, k, max]) => (
-            <label key={k} className="block text-xs text-muted">{label}: {a[k].toFixed(1)}
-              <input type="range" className="w-full" min={0} max={max} step={0.1} value={a[k]} onChange={(ev) => editAudio(a.id, { [k]: Number(ev.target.value) })} />
-            </label>
+          {FONTS.map((f) => (
+            <button key={f} type="button" onClick={() => setS((p) => ({ ...p, font: f }))} style={{ fontFamily: f }}
+              className={`rounded-md bg-paper3 px-3 py-1.5 text-sm text-ink ${s.font === f ? 'ring-1 ring-brass' : ''}`}>{f}</button>
           ))}
-          <button type="button" className="btn-danger" onClick={() => setS((p) => ({ ...p, audio: p.audio.filter((x) => x.id !== a.id) }))}>remove sound</button>
         </div>
-      ))}
-      {item && (
-        <div className="card p-3 space-y-2">
-          {item.type === 'text' && <>
-            <input className="input-field" value={item.text} onChange={(ev) => editItem(item.id, { text: ev.target.value })} />
-            <select className="input-field" value={item.style} onChange={(ev) => editItem(item.id, { style: ev.target.value })} aria-label="text style">{Object.keys(HOOKS).map((k) => <option key={k}>{k}</option>)}</select>
-          </>}
-          {[['size', 'size', item.type === 'text' ? 30 : 5, item.type === 'text' ? 200 : 100], ['rotate', 'rot', -180, 180], ['left to right', 'x', 0, 100], ['top to bottom', 'y', 0, 100]].map(([label, k, min, max]) => (
-            <label key={k} className="block text-xs text-muted">{label}: {Math.round(item[k])}
-              <input type="range" className="w-full" min={min} max={max} value={item[k]} onChange={(ev) => editItem(item.id, { [k]: Number(ev.target.value) })} />
-            </label>
+        {cap('Highlight colour')}
+        <div className="flex items-center gap-2">
+          {['#ffe600', '#ffffff', '#22d3ee', '#4ade80', '#f472b6', '#fb923c'].map((c) => (
+            <button key={c} type="button" aria-label={c} onClick={() => setS((p) => ({ ...p, colour: c }))}
+              className={`h-7 w-7 rounded-full border-2 ${s.colour === c ? 'border-white' : 'border-transparent'}`} style={{ background: c }} />
           ))}
-          <div className="flex gap-2">
-            <button type="button" className="btn-quiet" onClick={() => addItem({ ...item, id: `${Date.now()}`, y: Math.min(100, item.y + 8), from: item.from, to: item.to })}>duplicate</button>
-            <button type="button" className="btn-quiet" onClick={() => setS((p) => ({ ...p, items: [...p.items.filter((it) => it.id !== item.id), item] }))}>bring to front</button>
-            <button type="button" className="btn-danger" onClick={() => setS((p) => ({ ...p, items: p.items.filter((it) => it.id !== item.id) }))}>delete</button>
-          </div>
+          <input type="color" value={s.colour} onChange={set('colour')} aria-label="custom colour" className="h-7 w-7 rounded bg-transparent" />
         </div>
-      )}
-      <textarea className="input-field" rows={2} placeholder="hook (empty = none)" value={s.hook} onChange={set('hook')} />
-      <div className="flex gap-3">
-        <select className="input-field" value={s.hookStyle} onChange={set('hookStyle')} aria-label="hook style">{Object.keys(HOOKS).map((k) => <option key={k} value={k}>{k} hook</option>)}</select>
-        <button type="button" className="btn-quiet" onClick={() => setS((p) => ({ ...p, hook: p.hook.trim() ? '' : clip.hooks?.[0] || 'your hook' }))}>{s.hook.trim() ? 'remove hook' : 'add hook'}</button>
-      </div>
-      {slider('hook height %', 'hookY', 8, 85)}
-      {slider('hook text size', 'hookSize', 40, 100)}
-      <label className="flex gap-2 text-xs text-muted"><input type="checkbox" checked={s.subs} onChange={set('subs')} />subtitles</label>
-      {slider('subtitle height %', 'y', 15, 85)}
-      {slider('subtitle size', 'size', 50, 120)}
-      <div className="flex gap-3">
-        <select className="input-field" value={s.font} onChange={set('font')}>{FONTS.map((f) => <option key={f}>{f}</option>)}</select>
-        <input type="color" value={s.colour} onChange={set('colour')} aria-label="highlight colour" />
-      </div>
-      <details>
-        <summary className="text-xs text-muted">edit subtitle lines</summary>
-        <p className="text-xs text-muted pt-1">✂ starts a new line at that word. ⤒ joins a line to the one above.</p>
+        {slider('Size', 'size', 50, 120)}
+        {slider('Height on screen', 'y', 15, 85)}
+        {cap('Lines')}
+        <p className="text-xs text-muted">✂ starts a new line at that word. ⤒ joins a line to the one above. Drag the green bars on the timeline to retime.</p>
         {captions().map((g, i) => (
-          <div key={g[0].n} className="flex flex-wrap items-center gap-1 pt-2">
-            <button type="button" className="btn-quiet" title="play this line" onClick={() => { video.current.currentTime = s.start + g[0].start + 0.01 }}>{g[0].start.toFixed(1)}s</button>
-            {i > 0 && <button type="button" className="btn-quiet" title="join with line above" onClick={() => editWord(g[0].n, { br: false })}>⤒</button>}
+          <div key={g[0].n} className="flex flex-wrap items-center gap-1 rounded-md bg-paper3/60 p-1.5">
+            <button type="button" className="rounded bg-black/30 px-1.5 py-1 text-[11px] text-muted" title="jump here" onClick={() => { video.current.currentTime = s.start + g[0].start + 0.01 }}>{g[0].start.toFixed(1)}s</button>
+            {i > 0 && <button type="button" className="px-1 text-muted" title="join with line above" onClick={() => editWord(g[0].n, { br: false })}>⤒</button>}
             {g.map((w, k) => (
               <span key={w.n} className="flex items-center">
                 {k > 0 && <button type="button" className="px-1 text-muted" title="split here" onClick={() => editWord(w.n, { br: true })}>✂</button>}
-                <input className="input-field !w-24 !py-1" value={words[w.n].word} onChange={(ev) => editWord(w.n, { word: ev.target.value })} />
+                <input className={`${field} !w-24 !py-1`} value={words[w.n].word} onChange={(ev) => editWord(w.n, { word: ev.target.value })} />
               </span>
             ))}
           </div>
         ))}
-      </details>
-      <button type="button" className="btn-primary w-full" disabled={busy} onClick={exportClip}>export</button>
-      {status && <p className="text-sm text-muted">{status}</p>}
-      {link && <a className="btn-primary w-full" href={link}>download finished clip</a>}
-        </div>
-      </div>
-      <label className="block text-xs text-muted">timeline zoom<input type="range" className="w-40 ml-2 align-middle" min={1} max={8} step={0.5} value={zoom} onChange={(ev) => setZoom(Number(ev.target.value))} /></label>
-      <div className="card p-3 select-none overflow-x-auto">
-        <div className="relative space-y-2" style={{ width: `${zoom * 100}%` }}>
-        {track('video', <Bar from={s.start} to={s.end} total={total} label="clip" onDrag={dragTrim} />)}
-        {track('subtitles', s.subs && captions().map((g) => (
-          <Bar key={g[0].n} from={s.start + g[0].start} to={s.start + g[g.length - 1].end} total={total}
-            label={g.map((w) => w.word).join(' ')} onDrag={(part, d) => retime(g, part, d)} />
-        )))}
-        {track('hook', s.hook.trim() && <Bar from={s.start + s.hookStart} to={s.start + Math.min(s.hookStart + s.hookSecs, length)} total={total} label={s.hook} onDrag={dragHook} />)}
-        {s.audio.map((a) => (
-          <div key={a.id}>{track('audio', <Bar from={a.from} to={a.to} total={total} label={a.name} onDrag={dragAudio(a)} />)}</div>
-        ))}
-        {s.items.map((it) => (
-          <div key={it.id} onPointerDownCapture={() => setPicked(it.id)}>
-            {track(it.type, <Bar from={it.from} to={it.to} total={total} label={it.type === 'text' ? it.text : 'image'} onDrag={dragItem(it)} />)}
+      </>)}
+      {tool === 'hook' && (<>
+        {s.hook.trim() ? (<>
+          <textarea className={field} rows={3} value={s.hook} onChange={set('hook')} />
+          <button type="button" className={`${chip} !text-danger`} onClick={() => setS((p) => ({ ...p, hook: '' }))}><Trash2 size={13} />Remove hook</button>
+        </>) : addLabel(<Plus size={16} />, 'Add a hook', <button type="button" className="hidden" onClick={() => setS((p) => ({ ...p, hook: clip.hooks?.[0] || 'your hook' }))} />)}
+        {cap('Style')}
+        {swatches(s.hookStyle, (k) => setS((p) => ({ ...p, hookStyle: k })))}
+        {slider('Height on screen', 'hookY', 8, 85)}
+        {slider('Text size', 'hookSize', 40, 100)}
+        <p className="text-xs text-muted">Drag the orange bar on the timeline to choose when the hook shows and for how long.</p>
+      </>)}
+      {tool === 'looks' && (<>
+        <button type="button" className={`${chip} w-full`} onClick={saveLook}><Plus size={13} />Save current style as a Look</button>
+        {looks.length === 0 && <p className="text-xs text-muted">No Looks yet. A Look remembers caption and hook style, so you can apply it to any clip in one tap.</p>}
+        {looks.map((l) => (
+          <div key={l.name} className={`flex items-center gap-2 rounded-md bg-paper3 px-3 py-2 ${look === l.name ? 'ring-1 ring-brass' : ''}`}>
+            <button type="button" className="grow text-left text-sm text-ink" onClick={() => { setLook(l.name); setS((p) => ({ ...p, ...l.v })) }}>{l.name}</button>
+            <button type="button" className="text-muted hover:text-danger" aria-label="delete Look" onClick={() => { storeLooks(looks.filter((x) => x.name !== l.name)); if (look === l.name) setLook('') }}><Trash2 size={14} /></button>
           </div>
         ))}
-        <div className="absolute top-0 bottom-0 left-16 right-0 !mt-0 pointer-events-none"><span ref={playhead} className="absolute inset-y-0 w-0.5 bg-red-500" /></div>
+      </>)}
+    </div>
+  )
+
+  // ---------- timeline ----------
+  const step_ = total / zoom > 60 ? 10 : total / zoom > 25 ? 5 : 2
+  const track = (icon, name, children, h = 'h-9') => (
+    <div className="flex items-center gap-2">
+      <span className="sticky left-0 z-20 flex w-14 shrink-0 items-center gap-1 bg-paper2 py-1 text-[10px] text-muted">{icon}{name}</span>
+      <div data-track className={`relative ${h} grow rounded-md bg-white/5`}
+        onPointerDown={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); video.current.currentTime = ((ev.clientX - r.left) / r.width) * total }}>{children}</div>
+    </div>
+  )
+  const timeline = (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex shrink-0 items-center gap-3 border-b border-white/10 px-3 py-1.5 text-xs text-muted">
+        <span>Timeline</span><span className="grow" /><span>Zoom</span>
+        <input type="range" className="w-28 accent-orange-400" min={1} max={8} step={0.5} value={zoom} onChange={(ev) => setZoom(Number(ev.target.value))} />
+      </div>
+      <div className="min-h-0 grow select-none overflow-auto p-2">
+        <div className="relative space-y-1.5" style={{ width: `${zoom * 100}%` }}>
+          {track(null, '', Array.from({ length: Math.floor(total / step_) + 1 }, (_, i) => i * step_).map((t) => (
+            <span key={t} className="absolute top-0 text-[10px] text-muted" style={{ left: `${(t / total) * 100}%` }}>|{t}s</span>
+          )), 'h-5')}
+          {s.items.map((it) => (
+            <div key={it.id}>{track(it.type === 'text' ? <Type size={12} /> : <ImageIcon size={12} />, it.type === 'text' ? 'Text' : 'Image',
+              <Bar from={it.from} to={it.to} total={total} label={it.type === 'text' ? it.text : 'Image'} color={it.type === 'text' ? 'bg-violet-600' : 'bg-pink-600'}
+                selected={picked === it.id} onSelect={select(it.type === 'text' ? 'text' : 'media', it.id)} onDrag={dragItem(it)} />)}</div>
+          ))}
+          {s.hook.trim() && track(<Zap size={12} />, 'Hook',
+            <Bar from={s.start + s.hookStart} to={s.start + Math.min(s.hookStart + s.hookSecs, length)} total={total} label={s.hook} color="bg-amber-600"
+              selected={tool === 'hook'} onSelect={select('hook')} onDrag={dragHook} />)}
+          {s.subs && track(<Subtitles size={12} />, 'Captions', captions().map((g) => (
+            <Bar key={g[0].n} from={s.start + g[0].start} to={s.start + g[g.length - 1].end} total={total} label={g.map((w) => w.word).join(' ')} color="bg-emerald-600"
+              selected={tool === 'subs'} onSelect={select('subs')} onDrag={(part, d) => retime(g, part, d)} />)))}
+          {track(<Scissors size={12} />, 'Clip', <Bar from={s.start} to={s.end} total={total} label="Clip" color="bg-sky-700" bg={clip.thumb}
+            selected={tool === 'clip'} onSelect={select('clip')} onDrag={dragTrim} />)}
+          {s.audio.map((a) => (
+            <div key={a.id}>{track(<Music size={12} />, 'Audio', <Bar from={a.from} to={a.to} total={total} label={a.name} color="bg-teal-700" selected={tool === 'audio'} onSelect={select('audio')} onDrag={dragAudio(a)} />)}</div>
+          ))}
+          <div className="pointer-events-none absolute inset-y-0 left-16 right-0">
+            <span ref={playhead} className="absolute inset-y-0 w-0.5 bg-white"><i className="absolute -left-1.5 -top-0.5 h-3 w-3.5 rounded-sm bg-white" /></span>
+          </div>
         </div>
       </div>
+    </div>
+  )
+
+  const toolButton = (id, name, Icon, wide) => (
+    <button key={id} type="button" onClick={() => pick(id)}
+      className={`flex shrink-0 flex-col items-center gap-1 rounded-lg py-2 text-[11px] ${wide ? 'w-16' : 'w-14'} ${tool === id && (wide || sheet) ? 'bg-paper3 text-brass' : 'text-muted hover:text-ink'}`}>
+      <Icon size={20} />{name}
+    </button>
+  )
+
+  return (
+    <div className="fixed inset-0 z-40 flex flex-col bg-paper text-ink">
+      <header className="flex shrink-0 items-center gap-2 border-b border-white/10 bg-paper2 px-3 py-2">
+        <a href="#" aria-label="back" className="rounded-md p-2 text-ink2 hover:bg-white/10"><ArrowLeft size={18} /></a>
+        <span className="min-w-0 grow truncate text-sm">{clip.title}{demo && <span className="ml-2 rounded bg-brass/20 px-2 py-0.5 text-[10px] text-brass">DESIGN PREVIEW</span>}</span>
+        <span className={`hidden text-xs sm:inline ${saved === 'saved' ? 'text-ok' : 'text-muted'}`}>{saved}</span>
+        <button type="button" aria-label="undo" className="rounded-md p-2 text-ink2 hover:bg-white/10" onClick={() => step(-1)}><Undo2 size={18} /></button>
+        <button type="button" aria-label="redo" className="rounded-md p-2 text-ink2 hover:bg-white/10" onClick={() => step(1)}><Redo2 size={18} /></button>
+        {link ? (
+          <a href={link} className="inline-flex items-center gap-1.5 rounded-md bg-ok px-4 py-1.5 text-sm font-medium text-black"><Download size={15} />Download</a>
+        ) : (
+          <button type="button" disabled={busy} onClick={exportClip} className="inline-flex items-center gap-1.5 rounded-md bg-brass px-4 py-1.5 text-sm font-medium text-brassink disabled:opacity-60"><Download size={15} />{busy ? 'Working' : 'Export'}</button>
+        )}
+      </header>
+      {status && <p className="shrink-0 bg-paper3 px-3 py-1 text-center text-xs text-ink2">{status}</p>}
+
+      <div className="flex min-h-0 grow">
+        <aside className="hidden shrink-0 md:flex">
+          <nav className="flex w-[72px] flex-col items-center gap-1 border-r border-white/10 bg-paper2 py-2">{TOOLS.map(([id, name, Icon]) => toolButton(id, name, Icon, true))}</nav>
+          <div className="w-80 overflow-y-auto border-r border-white/10 bg-paper2 p-3">{panel}</div>
+        </aside>
+        <main className="flex min-h-0 min-w-0 grow flex-col items-center gap-2 p-3">
+          <div className="flex min-h-0 w-full grow justify-center">
+            <div className="relative bg-black shadow-2xl" style={{ height: '100%', aspectRatio: '9 / 16', maxWidth: '100%' }}>
+              <video ref={video} src={clip.video} playsInline className="absolute inset-0 h-full w-full"
+                onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
+                onLoadedMetadata={(ev) => { ev.target.currentTime = s.start }} />
+              <canvas ref={canvas} width={W} height={H} className="absolute inset-0 h-full w-full cursor-pointer touch-none" onPointerDown={press} />
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-4">
+            <button type="button" aria-label={playing ? 'pause' : 'play'} onClick={togglePlay} className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-black">
+              {playing ? <Pause size={18} /> : <Play size={18} />}
+            </button>
+            <span ref={timeRef} className="font-mono text-xs text-ink2">0:00 / {fmt(length)}</span>
+          </div>
+        </main>
+      </div>
+
+      <div className="h-[36vh] shrink-0 border-t border-white/10 bg-paper2 md:h-[32vh]">
+        <div className={sheet ? 'hidden h-full md:block' : 'h-full'}>{timeline}</div>
+        {sheet && <div className="h-full overflow-y-auto p-3 md:hidden">{panel}</div>}
+      </div>
+      <nav className="flex shrink-0 gap-1 overflow-x-auto border-t border-white/10 bg-paper2 px-2 py-1 md:hidden">
+        <button type="button" onClick={() => setSheet(false)} className={`flex w-14 shrink-0 flex-col items-center gap-1 rounded-lg py-2 text-[11px] ${sheet ? 'text-muted' : 'bg-paper3 text-brass'}`}><Layers size={20} />Timeline</button>
+        {TOOLS.map(([id, name, Icon]) => toolButton(id, name, Icon, false))}
+      </nav>
     </div>
   )
 }

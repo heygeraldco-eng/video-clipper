@@ -216,6 +216,10 @@ export default function App() {
     api(`/jobs/${job}`).then((d) => setEditing({ jobId: job, clip: d.clips.find((c) => c.id === id) })).catch(report)
   }, [hash, loggedIn, report])
 
+  const [demoClip, setDemoClip] = useState(null)
+  useEffect(() => { if (hash === '#edit/demo' && !demoClip) import('./demo').then((m) => setDemoClip(m.DEMO_CLIP)) }, [hash, demoClip])
+
+  if (hash === '#edit/demo') return demoClip ? <Editor demo jobId="demo" clip={demoClip} /> : <div className="p-6"><Loader2 className="animate-spin text-muted" /></div>
   if (!loggedIn) return <Login onDone={() => setLoggedIn(true)} />
   if (hash.startsWith('#edit/')) {
     if (editing?.clip) return <Editor key={editing.jobId + editing.clip.id} {...editing} />
@@ -233,7 +237,7 @@ export default function App() {
 
   return (
     <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-6">
-      <h1 className="font-display lowercase text-2xl text-ink">video clipper</h1>
+      <div className="flex items-center gap-3"><h1 className="font-display lowercase text-2xl text-ink grow">video clipper</h1><a className="btn-quiet" href="#edit/demo">preview editor design</a></div>
       <NewJob onError={report} onStarted={() => { setNotice('Job started. It appears below in a few seconds.'); setTimeout(refresh, 5000) }} />
       {notice && <p className="text-sm text-ok">{notice}</p>}
       {error && <p className="text-sm text-danger">{error}</p>}
