@@ -29,6 +29,7 @@ function Login({ onDone }) {
 function NewJob({ onStarted, onError }) {
   const [mode, setMode] = useState('url')
   const [url, setUrl] = useState('')
+  const [type, setType] = useState('general')
   const [file, setFile] = useState(null)
   const [busy, setBusy] = useState('')
   const submit = async (e) => {
@@ -42,7 +43,7 @@ function NewJob({ onStarted, onError }) {
         video_url = target.source
       }
       setBusy('Starting')
-      await api('/jobs', 'POST', { video_url })
+      await api('/jobs', 'POST', { video_url, type })
       setUrl(''); setFile(null)
       onStarted()
     } catch (err) { onError(err) } finally { setBusy('') }
@@ -61,6 +62,14 @@ function NewJob({ onStarted, onError }) {
         <input type="file" accept="video/mp4,video/quicktime" className="input-field"
           onChange={(e) => setFile(e.target.files?.[0] || null)} />
       )}
+      <label className="block space-y-1 text-sm text-ink2">type of video
+        <select className="input-field" value={type} onChange={(e) => setType(e.target.value)}>
+          <option value="general">General (as before)</option>
+          <option value="influencer">Influencer</option>
+          <option value="trailer">Trailer (whole video, one clip)</option>
+          {['Creator', 'Streamer: chatting', 'Streamer: action', 'Gaming', 'Anime', 'Movie'].map((t) => <option key={t} disabled>{t} (coming soon)</option>)}
+        </select>
+      </label>
       <button className="btn-primary w-full" disabled={!!busy || (mode === 'url' ? !url : !file)}>
         {busy ? <><Loader2 size={16} className="animate-spin" /> {busy}</> : 'Generate clips'}
       </button>
