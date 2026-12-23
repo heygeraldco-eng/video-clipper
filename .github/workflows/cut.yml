@@ -108,6 +108,7 @@ jobs:
           X264_PRESET: veryfast
           MODEL_IN: ${{ inputs.gemini_model }}
           CONTENT_TYPE: ${{ inputs.content_type }}
+          PYTHONUNBUFFERED: "1"   # log lines appear when they happen, with true times
         run: |
           if [ -n "$MODEL_IN" ]; then export GEMINI_MODEL="$MODEL_IN"; fi
           if [ "$CONTENT_TYPE" = "trailer" ]; then
