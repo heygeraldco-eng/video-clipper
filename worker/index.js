@@ -230,6 +230,32 @@ async function api(request, env, url) {
     return json({ edit: await readJson(env, key) });
   }
 
+  // The assets library: the files in assets/ plus their names in assets/library.json.
+  const lib = /^\/library(?:\/(image|audio)\/(\d+))?$/.exec(path);
+  if (lib) {
+    const names = await readJson(env, 'assets/library.json') || {};
+    if (method === 'GET') {
+      const items = (await list(env, 'assets/')).flatMap((key) => {
+        const m = /^assets\/(?:(\d+)\.json|audio\/(\d+))$/.exec(key);
+        if (!m) return [];
+        const id = m[1] || m[2], kind = m[1] ? 'image' : 'audio';
+        return [{ id, kind, name: names[id] || `${kind} ${new Date(Number(id)).toISOString().slice(0, 10)}` }];
+      });
+      return json({ items: items.sort((a, b) => b.id - a.id) });
+    }
+    const [, kind, id] = lib;
+    if (method === 'DELETE' && id) {
+      await fetch(await presign(env, 'DELETE', kind === 'image' ? `assets/${id}.json` : `assets/audio/${id}`), { method: 'DELETE' });
+      delete names[id];
+    } else {
+      const body = await request.json().catch(() => ({}));
+      if (!/^\d+$/.test(body.id)) return fail(400, 'Bad asset');
+      names[body.id] = String(body.name || '').slice(0, 80);
+    }
+    const r = await fetch(await presign(env, 'PUT', 'assets/library.json'), { method: 'PUT', body: JSON.stringify(names) });
+    return r.ok ? json({ ok: true }) : fail(502, `Storage said ${r.status}`);
+  }
+
   if (path === '/assets' && method === 'POST') {
     const body = await request.text();
     if (body.length > 8000000 || !body.startsWith('{"data":"data:image/png;base64,')) return fail(400, 'Image is too large or not supported');
