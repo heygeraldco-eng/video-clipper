@@ -4151,6 +4151,10 @@ if __name__ == '__main__':
         else:
             print(f"🔥 Found {len(clips_data['shorts'])} clips!")
 
+            if transcript is not None and os.environ.get("CONTENT_TYPE") == "influencer":
+                import payoff
+                payoff.fix_endings(clips_data['shorts'], transcript, duration)
+
             if transcript is not None and os.environ.get("CLIP_POLISH", "1").strip() != "0":
                 # The hook shown on screen (AUTO_HOOK=1 draws it in the caption pass)
                 # must be said in the finished clip: clip_polish.choose_hooks.
