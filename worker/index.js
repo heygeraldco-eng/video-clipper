@@ -84,8 +84,9 @@ async function writeQueue(env, items) {
   const r = await fetch(await presign(env, 'PUT', 'queue.json', { tigris: true }), { method: 'PUT', body: JSON.stringify(items) });
   if (!r.ok) throw new Error(`Tigris said ${r.status}`);
 }
-const dispatchCut = (env, video_url) => github(env, '/actions/workflows/cut.yml/dispatches', {
-  method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { video_url } }),
+const TYPES = ['general', 'influencer', 'trailer'];
+const dispatchCut = (env, video_url, content_type = 'general') => github(env, '/actions/workflows/cut.yml/dispatches', {
+  method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { video_url, content_type } }),
 });
 async function helper(request, env, path) {
   const token = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
@@ -103,7 +104,7 @@ async function helper(request, env, path) {
   const { id, ok, error } = await request.json();
   const item = items.find((i) => i.id === id);
   if (!item) return json({ ok: true });
-  if (ok) await dispatchCut(env, `tigris:yt/${id}.mp4`);
+  if (ok) await dispatchCut(env, `tigris:yt/${id}.mp4`, item.type);
   else Object.assign(item, { state: 'failed', error: String(error).slice(0, 200) });
   await writeQueue(env, ok ? items.filter((i) => i !== item) : items);
   return json({ ok: true });
@@ -207,12 +208,13 @@ async function api(request, env, url) {
   }
 
   if (path === '/jobs' && method === 'POST') {
-    const { video_url = '' } = await request.json().catch(() => ({}));
+    const { video_url = '', type = 'general' } = await request.json().catch(() => ({}));
+    if (!TYPES.includes(type)) return fail(400, 'That type is not built yet');
     if (!/^(https?:\/\/|b2:sources\/)/.test(video_url)) return fail(400, 'Give a video link or upload a file');
     if (isYouTube(video_url)) {
       if (!hasTigris(env) || !env.HELPER_TOKEN) return fail(400, 'YouTube is not set up yet (Tigris secrets and HELPER_TOKEN)');
-      await writeQueue(env, [...await readQueue(env), { id: String(Date.now()), url: video_url, state: 'waiting' }]);
-    } else await dispatchCut(env, video_url);
+      await writeQueue(env, [...await readQueue(env), { id: String(Date.now()), url: video_url, type, state: 'waiting' }]);
+    } else await dispatchCut(env, video_url, type);
     return json({ ok: true });
   }
 
