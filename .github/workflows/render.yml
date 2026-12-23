@@ -19,6 +19,9 @@ jobs:
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
       BUCKET: ${{ secrets.B2_BUCKET }}
+      ASSETS_BUCKET: ${{ secrets.ASSETS_BUCKET }}
+      ASSETS_KEY_ID: ${{ secrets.ASSETS_KEY_ID }}
+      ASSETS_SECRET: ${{ secrets.ASSETS_SECRET }}
       ENDPOINT: ${{ secrets.B2_ENDPOINT }}
       JOB: ${{ inputs.job }}
       CLIP: ${{ inputs.clip }}
@@ -34,7 +37,13 @@ jobs:
           read -r START LENGTH < trim.txt
           SOUNDS=()
           while read -r A; do
-            aws s3 cp "s3://$BUCKET/assets/audio/$A" "a_$A" --endpoint-url "$ENDPOINT"
+            if [ -n "$ASSETS_BUCKET" ]; then
+              printf '[default]\ns3 =\n  addressing_style = virtual\n' > "$RUNNER_TEMP/tigris.cfg"
+              AWS_CONFIG_FILE="$RUNNER_TEMP/tigris.cfg" AWS_ACCESS_KEY_ID="$ASSETS_KEY_ID" AWS_SECRET_ACCESS_KEY="$ASSETS_SECRET" AWS_DEFAULT_REGION=auto \
+                aws s3 cp "s3://$ASSETS_BUCKET/assets/audio/$A" "a_$A" --endpoint-url https://t3.storage.dev
+            else
+              aws s3 cp "s3://$BUCKET/assets/audio/$A" "a_$A" --endpoint-url "$ENDPOINT"
+            fi
             SOUNDS+=(-i "a_$A")
           done < audio.txt
           ffmpeg -v error -ss "$START" -i master.mp4 -f concat -i list.txt "${SOUNDS[@]}" \
