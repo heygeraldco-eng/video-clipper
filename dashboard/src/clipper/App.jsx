@@ -3,6 +3,7 @@ import { Check, Copy, Download, Link2, Loader2, Play, Trash2, Upload } from 'luc
 import Modal from '../components/ui/Modal'
 import SegmentedControl from '../components/ui/SegmentedControl'
 import { api, upload, LoggedOut } from './api'
+import Library from './Library'
 import Editor, { defaultsFor, renderStart, renderWait } from './Editor'
 
 const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
@@ -216,6 +217,7 @@ export default function App() {
     api(`/jobs/${job}`).then((d) => setEditing({ jobId: job, clip: d.clips.find((c) => c.id === id) })).catch(report)
   }, [hash, loggedIn, report])
 
+  const [showLib, setShowLib] = useState(false)
   const [demoClip, setDemoClip] = useState(null)
   useEffect(() => { if (hash === '#edit/demo' && !demoClip) import('./demo').then((m) => setDemoClip(m.DEMO_CLIP)) }, [hash, demoClip])
 
@@ -237,7 +239,8 @@ export default function App() {
 
   return (
     <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-6">
-      <div className="flex items-center gap-3"><h1 className="font-display lowercase text-2xl text-ink grow">video clipper</h1><a className="btn-quiet" href="#edit/demo">preview editor design</a></div>
+      <div className="flex items-center gap-3"><h1 className="font-display lowercase text-2xl text-ink grow">video clipper</h1><a className="btn-quiet" href="#edit/demo">preview editor design</a><button className="btn-quiet" onClick={() => setShowLib(!showLib)}>assets</button></div>
+      {showLib && <Library />}
       <NewJob onError={report} onStarted={() => { setNotice('Job started. It appears below in a few seconds.'); setTimeout(refresh, 5000) }} />
       {notice && <p className="text-sm text-ok">{notice}</p>}
       {error && <p className="text-sm text-danger">{error}</p>}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Download, Image as ImageIcon, Layers, Music, Pause, Play, Plus, Redo2, Scissors, Sparkles, Subtitles, Trash2, Type, Undo2, Zap } from 'lucide-react'
 import { api, upload } from './api'
+import Library from './Library'
 
 // One draw function makes both the preview and the exported overlay, so they match.
 const W = 1080, H = 1920
@@ -245,21 +246,7 @@ export default function Editor({ jobId, clip, demo = false }) {
     setS((p) => ({ ...p, items: [...p.items, it] })); setPicked(it.id)
   }
   useEffect(() => { s.items.forEach((it) => it.asset && loadImage(it.asset).catch(() => setStatus('An image did not load.'))) }, [s.items])
-  const addImage = async (ev) => {
-    const file = ev.target.files[0]
-    ev.target.value = ''
-    if (!file) return
-    if (demo) return setStatus('Uploads are off in the design preview.')
-    try {
-      setStatus('Adding image')
-      const bmp = await createImageBitmap(file)
-      const k = Math.min(1, 1080 / Math.max(bmp.width, bmp.height))
-      const c = Object.assign(document.createElement('canvas'), { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) })
-      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height)
-      const { id } = await call('/assets', 'POST', { data: c.toDataURL('image/png') })
-      addItem({ type: 'image', asset: id, size: 40 }); setStatus('')
-    } catch (err) { setStatus(`Image not added: ${err.message}`) }
-  }
+  const addImage = (asset) => addItem({ type: 'image', asset: asset.id, size: 40 })
   // Press on a text or image to drag it; press anywhere else to play or pause.
   const press = (ev) => {
     const r = canvas.current.getBoundingClientRect(), v = video.current
@@ -311,22 +298,14 @@ export default function Editor({ jobId, clip, demo = false }) {
     }
     Object.values(players.current).forEach((el) => { if (!live.has(el) && !el.paused) el.pause() })
   }
-  const addAudio = async (ev) => {
-    const file = ev.target.files[0]
-    ev.target.value = ''
-    if (!file) return
-    if (demo) return setStatus('Uploads are off in the design preview.')
+  const addAudio = async ({ id, name }) => {
     try {
-      if (file.size > 50e6) throw new Error('the file is over 50 MB')
       setStatus('Adding sound')
-      const local = URL.createObjectURL(file)
-      const dur = await new Promise((res, rej) => { const el = new Audio(local); el.onloadedmetadata = () => res(el.duration); el.onerror = () => rej(new Error('the browser cannot read it')) })
-      URL.revokeObjectURL(local)
-      const { id, url } = await call('/audio', 'POST')
-      await upload(url, file, () => {})
+      const { url } = await call(`/audio/${id}`)
+      const dur = await new Promise((res, rej) => { const el = new Audio(url); el.onloadedmetadata = () => res(el.duration); el.onerror = () => rej(new Error('the browser cannot read it')) })
       const at = video.current.currentTime
       const from = clamp(at >= s.start && at < s.end - 0.5 ? at : s.start, 0, total)
-      setS((p) => ({ ...p, audio: [...p.audio, { id: `${Date.now()}`, asset: id, name: file.name, dur, offset: 0, from, to: Math.min(p.end, from + dur), vol: 0.5, fadeIn: 0, fadeOut: 1 }] }))
+      setS((p) => ({ ...p, audio: [...p.audio, { id: `${Date.now()}`, asset: id, name, dur, offset: 0, from, to: Math.min(p.end, from + dur), vol: 0.5, fadeIn: 0, fadeOut: 1 }] }))
       setStatus('')
     } catch (err) { setStatus(`Sound not added: ${err.message}`) }
   }
@@ -482,12 +461,12 @@ export default function Editor({ jobId, clip, demo = false }) {
         <p className="text-xs text-muted">Applied when you export, not in this preview. If the mouth lags behind the voice, move it right; if the mouth is ahead, move it left. Try 100 first.</p>
       </>)}
       {tool === 'media' && (<>
-        {addLabel(<Plus size={16} />, 'Add image or sticker', <input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={addImage} />)}
+        {demo ? <p className="text-xs text-muted">The library is off in the design preview.</p> : <Library kind="image" onPick={addImage} />}
         {itemList('image', (it, i) => `Image ${i + 1}`)}
         {itemPanel('image')}
       </>)}
       {tool === 'audio' && (<>
-        {addLabel(<Plus size={16} />, 'Add music or sound', <input type="file" accept="audio/*" className="hidden" onChange={addAudio} />)}
+        {!demo && <Library kind="audio" onPick={addAudio} />}
         {slider('Original sound', 'orig', 0, 1, 0.1)}
         {s.audio.map((a) => (
           <div key={a.id} className="space-y-1 rounded-lg bg-paper3/60 p-3">
