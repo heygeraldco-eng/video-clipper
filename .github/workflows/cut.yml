@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       video_url:
-        description: "Direct link to an .mp4 (Dropbox: end it with dl=1), or a Google Drive share link"
+        description: "Twitch, Kick, direct .mp4 (Dropbox: end it with dl=1) or Google Drive link"
         required: true
       gemini_model:
         description: "Optional: model that picks the clips (blank = gemini-3.1-flash-lite)"
@@ -22,6 +22,7 @@ jobs:
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
       BUCKET: ${{ secrets.B2_BUCKET }}
+      TIGRIS_BUCKET: ${{ secrets.TIGRIS_BUCKET }}
       ENDPOINT: ${{ secrets.B2_ENDPOINT }}
     steps:
       - uses: actions/checkout@v4
@@ -52,8 +53,22 @@ jobs:
       - name: Download the video
         env:
           VIDEO_URL: ${{ github.event.inputs.video_url }}
+          TIGRIS_KEY_ID: ${{ secrets.TIGRIS_KEY_ID }}
+          TIGRIS_SECRET: ${{ secrets.TIGRIS_SECRET }}
         run: |
-          if [[ "$VIDEO_URL" == b2:sources/* ]]; then
+          if [[ "$VIDEO_URL" == tigris:yt/* ]]; then
+            # Sent by the laptop helper. Tigris needs its own keys and settings.
+            printf '[default]\ns3 =\n  addressing_style = virtual\n' > "$RUNNER_TEMP/tigris.cfg"
+            AWS_CONFIG_FILE="$RUNNER_TEMP/tigris.cfg" AWS_ACCESS_KEY_ID="$TIGRIS_KEY_ID" AWS_SECRET_ACCESS_KEY="$TIGRIS_SECRET" AWS_DEFAULT_REGION=auto \
+              aws s3 cp "s3://$TIGRIS_BUCKET/${VIDEO_URL#tigris:}" input.mp4 --endpoint-url https://t3.storage.dev
+          elif [[ "$VIDEO_URL" =~ ^https?://([a-z0-9-]+\.)?(twitch\.tv|kick\.com)/ ]]; then
+            pip install -q -U --pre "yt-dlp[default,curl-cffi]"
+            EXTRA=()
+            [[ "$VIDEO_URL" == *kick.com* ]] && EXTRA=(--impersonate chrome)
+            yt-dlp --no-playlist --js-runtimes node "${EXTRA[@]}" --match-filters "duration<=?5400 & !is_live" \
+              -f 'bv*[height<=1080]+ba/b[height<=1080]/b' --merge-output-format mp4 -o input.mp4 -- "$VIDEO_URL"
+            [ -f input.mp4 ] || { echo "Nothing downloaded: live streams and videos over 90 minutes are not supported yet."; exit 1; }
+          elif [[ "$VIDEO_URL" == b2:sources/* ]]; then
             # Uploaded from the dashboard straight into the bucket
             aws s3 cp "s3://$BUCKET/${VIDEO_URL#b2:}" input.mp4 --endpoint-url "$ENDPOINT"
           elif echo "$VIDEO_URL" | grep -q "drive.google.com"; then
@@ -99,6 +114,17 @@ jobs:
           aws s3 cp package "s3://$BUCKET/jobs/$JOB/" --recursive --exclude manifest.json --endpoint-url "$ENDPOINT"
           aws s3 cp package/manifest.json "s3://$BUCKET/jobs/$JOB/manifest.json" --endpoint-url "$ENDPOINT"
           echo "Saved to jobs/$JOB/" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the YouTube source from Tigris
+        if: success() && startsWith(inputs.video_url, 'tigris:yt/')
+        continue-on-error: true
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.TIGRIS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.TIGRIS_SECRET }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          AWS_CONFIG_FILE="$RUNNER_TEMP/tigris.cfg" aws s3 rm "s3://$TIGRIS_BUCKET/${VIDEO_URL#tigris:}" --endpoint-url https://t3.storage.dev
 
       - name: Finish the job record
         if: always() && env.JOB != ''
