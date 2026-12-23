@@ -70,6 +70,45 @@ async function listJobs(env) {
     .sort((a, b) => b.created.localeCompare(a.created));
 }
 
+// YouTube links wait in one small file on Tigris until the laptop helper fetches them.
+const isYouTube = (u) => /^https?:\/\/([a-z0-9-]+\.)?(youtube\.com|youtu\.be)\//i.test(u);
+const hasTigris = (env) => !!(env.TIGRIS_KEY_ID && env.TIGRIS_SECRET && env.TIGRIS_BUCKET);
+async function readQueue(env) {
+  if (!hasTigris(env)) return [];
+  const r = await fetch(await presign(env, 'GET', 'queue.json', { tigris: true }));
+  if (r.status === 404) return [];
+  if (!r.ok) throw new Error(`Tigris said ${r.status}. Check the TIGRIS secrets.`);
+  return r.json();
+}
+async function writeQueue(env, items) {
+  const r = await fetch(await presign(env, 'PUT', 'queue.json', { tigris: true }), { method: 'PUT', body: JSON.stringify(items) });
+  if (!r.ok) throw new Error(`Tigris said ${r.status}`);
+}
+const dispatchCut = (env, video_url) => github(env, '/actions/workflows/cut.yml/dispatches', {
+  method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { video_url } }),
+});
+async function helper(request, env, path) {
+  const token = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
+  if (!env.HELPER_TOKEN || !same(token, env.HELPER_TOKEN)) return fail(401, 'Wrong helper token');
+  if (!hasTigris(env)) return fail(500, 'Missing TIGRIS secrets');
+  const items = await readQueue(env);
+  if (path === '/helper/next') {
+    // A download left unfinished for 2 hours is handed out again.
+    const item = items.find((i) => i.state === 'waiting' || (i.state === 'downloading' && Date.now() - i.claimed > 72e5));
+    if (!item) return json({});
+    Object.assign(item, { state: 'downloading', claimed: Date.now() });
+    await writeQueue(env, items);
+    return json({ id: item.id, url: item.url, upload: await presign(env, 'PUT', `yt/${item.id}.mp4`, { tigris: true, expires: 6 * 3600 }) });
+  }
+  const { id, ok, error } = await request.json();
+  const item = items.find((i) => i.id === id);
+  if (!item) return json({ ok: true });
+  if (ok) await dispatchCut(env, `tigris:yt/${id}.mp4`);
+  else Object.assign(item, { state: 'failed', error: String(error).slice(0, 200) });
+  await writeQueue(env, ok ? items.filter((i) => i !== item) : items);
+  return json({ ok: true });
+}
+
 async function runStep(env, run) {
   const { jobs } = await github(env, `/actions/runs/${run}/jobs`);
   const steps = jobs[0]?.steps || [];
@@ -121,6 +160,8 @@ async function api(request, env, url) {
   const missing = needed.filter((n) => !env[n]);
   if (missing.length) return fail(500, `Missing Worker secrets: ${missing.join(', ')}`);
 
+  if ((path === '/helper/next' || path === '/helper/done') && method === 'POST') return helper(request, env, path);
+
   if (path === '/login' && method === 'POST') {
     const { password = '' } = await request.json().catch(() => ({}));
     if (!same(await sign(env.DASHBOARD_PASSWORD, String(password)), await sign(env.DASHBOARD_PASSWORD, env.DASHBOARD_PASSWORD))) {
@@ -151,14 +192,23 @@ async function api(request, env, url) {
     return json({ looks: (await readJson(env, 'looks.json')) || [] });
   }
 
-  if (path === '/jobs' && method === 'GET') return json({ jobs: await listJobs(env) });
+  if (path === '/jobs' && method === 'GET') {
+    const queued = (await readQueue(env).catch(() => [])).map((i) => ({ run: `yt-${i.id}`, queue: i.id, state: i.state, error: i.error, created: new Date(Number(i.id)).toISOString(), id: null }));
+    return json({ jobs: [...queued.reverse(), ...await listJobs(env)] });
+  }
+  const qd = /^\/queue\/(\d+)$/.exec(path);
+  if (qd && method === 'DELETE') {
+    await writeQueue(env, (await readQueue(env)).filter((i) => i.id !== qd[1]));
+    return json({ ok: true });
+  }
 
   if (path === '/jobs' && method === 'POST') {
     const { video_url = '' } = await request.json().catch(() => ({}));
     if (!/^(https?:\/\/|b2:sources\/)/.test(video_url)) return fail(400, 'Give a video link or upload a file');
-    await github(env, '/actions/workflows/cut.yml/dispatches', {
-      method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { video_url } }),
-    });
+    if (isYouTube(video_url)) {
+      if (!hasTigris(env) || !env.HELPER_TOKEN) return fail(400, 'YouTube is not set up yet (Tigris secrets and HELPER_TOKEN)');
+      await writeQueue(env, [...await readQueue(env), { id: String(Date.now()), url: video_url, state: 'waiting' }]);
+    } else await dispatchCut(env, video_url);
     return json({ ok: true });
   }
 
