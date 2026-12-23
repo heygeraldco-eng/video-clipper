@@ -54,7 +54,7 @@ function NewJob({ onStarted, onError }) {
         { value: 'file', label: 'upload file', icon: <Upload size={16} /> },
       ]} />
       {mode === 'url' ? (
-        <input type="url" className="input-field" placeholder="direct .mp4 link (Dropbox: ends with dl=1)"
+        <input type="url" className="input-field" placeholder="YouTube, Twitch, Kick or direct .mp4 link"
           value={url} onChange={(e) => setUrl(e.target.value)} />
       ) : (
         <input type="file" accept="video/mp4,video/quicktime" className="input-field"
@@ -190,7 +190,7 @@ export default function App() {
   const refresh = useCallback(() => api('/jobs').then((d) => { setJobs(d.jobs); setError('') }).catch(report), [report])
 
   useEffect(() => { if (loggedIn) refresh() }, [loggedIn, refresh])
-  const busy = !!notice || jobs?.some((j) => j.state === 'running')
+  const busy = !!notice || jobs?.some((j) => ['running', 'waiting', 'downloading'].includes(j.state))
   useEffect(() => {
     if (!busy) return undefined
     const timer = setInterval(refresh, 15000)
@@ -251,6 +251,8 @@ export default function App() {
             <span className="text-sm text-ink2">{when(job.created)}</span>
             <span className={job.state === 'done' ? 'badge-ok' : job.state === 'failed' ? 'badge-danger' : 'badge-warn'}>{job.state}</span>
             {job.state === 'running' && <Running run={job.run} />}
+            {job.queue && <span className="text-xs text-muted">{job.error || 'YouTube, via your laptop'}</span>}
+            {job.queue && <button className="btn-danger" onClick={() => api(`/queue/${job.queue}`, 'DELETE').then(refresh, report)} aria-label="remove from queue"><Trash2 size={14} /></button>}
             <span className="grow" />
             {job.id && job.state === 'done' && <button className="btn-quiet" onClick={() => show(job)}>open clips</button>}
             {job.id && job.state !== 'running' && (
