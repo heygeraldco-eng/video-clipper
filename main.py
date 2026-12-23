@@ -3163,8 +3163,9 @@ def _model_stage_call(client, model_name, prompt, schema):
         except gemini_worker.GeminiBlockedError:
             raise  # deterministic policy block — never retry
         except Exception as e:
-            msg = str(e)
+            msg = f"{type(e).__name__}: {e}"   # timeouts are often named only by their type
             transient = any(tok in msg for tok in (
+                'disconnected', 'timed out', 'Timeout', 'ConnectionError',
                 '503', 'UNAVAILABLE', '429', 'RESOURCE_EXHAUSTED',
                 '500', 'INTERNAL', 'overloaded', 'Deadline',
                 'empty response body', 'did not contain a JSON object',
@@ -3246,7 +3247,8 @@ def get_viral_clips(transcript_result, video_duration, viewer_clips=None):
             print("❌ Error: GEMINI_API_KEY not found in environment variables "
                   "(set it, or point LLM_BASE_URL at an OpenAI-compatible server).")
             return None
-        client = genai.Client(api_key=api_key)
+        # Without a timeout a stalled call once held a run for 16 minutes.
+        client = genai.Client(api_key=api_key, http_options={"timeout": 120_000})
         model_name = os.environ.get("GEMINI_MODEL") or 'gemini-3.1-flash-lite'
         if llm_route.wants("clips"):
             print(f"\U0001f916  Text passes routed to xAI ({llm_route.model_name()}), "

@@ -15,7 +15,7 @@ possible while complete. Return JSON: {{"end_line": <number>}}.
 def ask(prompt):
     from google import genai
     from google.genai import types
-    reply = genai.Client(api_key=os.environ["GEMINI_API_KEY"]).models.generate_content(
+    reply = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"timeout": 60_000}).models.generate_content(
         model=os.environ.get("GEMINI_MODEL") or "gemini-3.1-flash-lite", contents=prompt,
         config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0))
     return json.loads(reply.text)
