@@ -6,6 +6,10 @@ on:
       video_url:
         description: "Twitch, Kick, direct .mp4 (Dropbox: end it with dl=1) or Google Drive link"
         required: true
+      content_type:
+        description: "general, influencer or trailer"
+        type: string
+        default: general
       gemini_model:
         description: "Optional: model that picks the clips (blank = gemini-3.1-flash-lite)"
         type: string
@@ -103,9 +107,14 @@ jobs:
           CLIP_HANDLES: "8"
           X264_PRESET: veryfast
           MODEL_IN: ${{ inputs.gemini_model }}
+          CONTENT_TYPE: ${{ inputs.content_type }}
         run: |
           if [ -n "$MODEL_IN" ]; then export GEMINI_MODEL="$MODEL_IN"; fi
-          python main.py --input input.mp4 --output output/ --format vertical
+          if [ "$CONTENT_TYPE" = "trailer" ]; then
+            python trailer.py input.mp4
+          else
+            python main.py --input input.mp4 --output output/ --format vertical
+          fi
 
       - name: Package and upload
         run: |
