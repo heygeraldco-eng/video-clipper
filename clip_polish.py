@@ -422,7 +422,7 @@ def gemini_ask(lines_text, title, seconds, model=None):
         from google import genai
         from google.genai import types
 
-        client = genai.Client(api_key=key)
+        client = genai.Client(api_key=key, http_options={"timeout": 60_000})
         response = client.models.generate_content(
             model=(model or os.environ.get("HOOK_MODEL") or os.environ.get("GEMINI_MODEL")
                    or "gemini-3.1-flash-lite"),
