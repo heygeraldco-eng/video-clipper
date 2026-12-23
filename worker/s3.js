@@ -11,9 +11,13 @@ async function hmac(key, text) {
 
 export async function presign(env, method, key, { query = {}, expires = 3600, now = new Date(), tigris = false } = {}) {
   // Backblaze (bucket in the path) unless tigris is set (bucket in the host name, region "auto").
-  const bucket = (tigris ? env.TIGRIS_BUCKET : env.B2_BUCKET).trim();
-  const keyId = (tigris ? env.TIGRIS_KEY_ID : env.B2_KEY_ID).trim();
-  const secret = (tigris ? env.TIGRIS_SECRET : env.B2_APPLICATION_KEY).trim();
+  // Everything under assets/ lives in its own Tigris account once ASSETS_BUCKET is set.
+  const assets = !!env.ASSETS_BUCKET && (key || query.prefix || '').startsWith('assets/');
+  if (assets) tigris = true;
+  const account = assets ? 'ASSETS' : 'TIGRIS';
+  const bucket = (tigris ? env[`${account}_BUCKET`] : env.B2_BUCKET).trim();
+  const keyId = (tigris ? env[`${account}_KEY_ID`] : env.B2_KEY_ID).trim();
+  const secret = (tigris ? env[`${account}_SECRET`] : env.B2_APPLICATION_KEY).trim();
   const endpoint = new URL(tigris ? `https://${bucket}.t3.storage.dev` : env.B2_ENDPOINT.trim());
   const region = tigris ? 'auto' : endpoint.host.split('.')[1];
   const amzDate = now.toISOString().replace(/[-:]|\.\d{3}/g, '');

@@ -181,6 +181,10 @@ async function api(request, env, url) {
     return proxyFile(request, env, `jobs/${jobId}/${clipId}/${file}`, url.searchParams.get('dl') ? `${jobId}_${clipId}.mp4` : '');
   }
   const af = /^\/audio-file\/(\d+)$/.exec(path);
+  if (af && method === 'PUT') {
+    const r = await fetch(await presign(env, 'PUT', `assets/audio/${af[1]}`), { method: 'PUT', body: await request.arrayBuffer() });
+    return r.ok ? json({ ok: true }) : fail(502, `Storage said ${r.status}`);
+  }
   if (af && method === 'GET') return proxyFile(request, env, `assets/audio/${af[1]}`, '');
   if (path === '/looks') {
     if (method === 'PUT') {
@@ -268,7 +272,8 @@ async function api(request, env, url) {
 
   if (path === '/audio' && method === 'POST') {
     const id = String(Date.now());
-    return json({ id, url: await presign(env, 'PUT', `assets/audio/${id}`) });
+    // With Tigris the sound goes through the Worker, so the bucket needs no CORS rules.
+    return json({ id, url: env.ASSETS_BUCKET ? `/api/audio-file/${id}` : await presign(env, 'PUT', `assets/audio/${id}`) });
   }
   const au = /^\/audio\/(\d+)$/.exec(path);
   if (au && method === 'GET') return json({ url: `/api/audio-file/${au[1]}` });
