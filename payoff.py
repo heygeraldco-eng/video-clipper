@@ -1,22 +1,22 @@
-"""Influencer jobs: move each clip's end to where its point actually lands. Keeps the old end on any problem.
-
-One request covers every clip: the Gemini free tier allows 15 requests a minute, and the hook step needs
-its share. Every clip prints one "Payoff check" line saying what happened.
-"""
+"""Influencer jobs: give each clip a start that makes sense on its own and an end where its point lands.
+Keeps the old cut on any problem, and always prints what it decided."""
 import json
 import os
 import time
 
 import clip_polish
 
-PROMPT = """Below are {count} short video clips. Each starts at its line 0 and is currently cut after the line named.
-For each clip pick the line after which it should end so the viewer hears the payoff: the answer, result,
-punchline or conclusion of what the opening sets up. Do not end on a question or a lead-in. Keep it as short
-as possible while complete. Return JSON: {{"ends": [{{"clip": <number>, "end_line": <number>}}]}}.
+PROMPT = """These are numbered lines from a talking video, with their times in seconds.
+A short clip currently runs from line {first} to line {last}. Choose better first and last lines.
+- The first line must make sense to someone who has seen nothing before it. Never start on a line that
+  leans on earlier talk ("that", "this same problem", "and so") or on the second half of a thought.
+- The last line must deliver the payoff of what the clip opens with: the answer, result or conclusion.
+  Never end on a question, a lead-in or half of a list of examples.
+- The clip must last between {shortest:.0f} and {longest:.0f} seconds, and be no longer than it needs.
+- Stay on the same idea as the current clip. If it is already right, return the current lines.
+Return JSON: {{"start_line": <number>, "end_line": <number>}}.
 
-{blocks}"""
-
-WAITS = (15, 45)  # seconds before the 2nd and 3rd attempt; a free-tier limit clears within a minute
+{lines}"""
 
 
 def ask(prompt):
@@ -24,58 +24,46 @@ def ask(prompt):
     from google.genai import types
     # Keep the client in a variable: a temporary one is closed before the request is sent.
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"timeout": 60_000})
-    reply = client.models.generate_content(
-        model=os.environ.get("GEMINI_MODEL") or "gemini-3.1-flash-lite", contents=prompt,
-        config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0))
-    return json.loads(reply.text)
-
-
-def ask_with_retries(prompt, ask, waits):
-    for attempt in range(len(waits) + 1):
+    for wait in (5, 15, 30, None):   # "high demand" errors usually pass
         try:
-            return {int(x["clip"]): int(x["end_line"]) for x in ask(prompt)["ends"]}
+            reply = client.models.generate_content(
+                model=os.environ.get("GEMINI_MODEL") or "gemini-3.1-flash-lite", contents=prompt,
+                config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0))
+            return json.loads(reply.text)
         except Exception as e:
-            if attempt == len(waits):
+            if wait is None:
                 raise
-            print(f"Payoff check: attempt {attempt + 1} failed ({type(e).__name__}), retrying in {waits[attempt]}s")
-            time.sleep(waits[attempt])
+            print(f"Payoff check: retrying in {wait}s ({type(e).__name__})")
+            time.sleep(wait)
 
 
-def fix_endings(shorts, transcript, duration, ask=ask, longest=60.0, shortest=15.0, waits=WAITS):
-    try:
-        sents = clip_polish.sentences(clip_polish.words_from_transcript(transcript))
-        jobs, blocks = {}, []
-        for n, clip in enumerate(shorts, 1):
+def fix_endings(shorts, transcript, duration, ask=ask, longest=75.0, shortest=15.0):
+    sents = clip_polish.sentences(clip_polish.words_from_transcript(transcript))
+    for n, clip in enumerate(shorts, 1):
+        try:
             start, end = float(clip["start"]), float(clip["end"])
-            near = [s for s in sents if s[1] > start and s[0] < end + 40]
-            if not near:
-                print(f"Payoff check, clip {n}: no speech found, end kept")
+            near = [s for s in sents if s[1] > start - 30 and s[0] < end + 40]
+            inside = [i for i, s in enumerate(near) if s[1] > start + 0.2 and s[0] < end - 0.2]
+            lines = "\n".join(f"{i} [{s[0]:.1f}-{s[1]:.1f}]: {s[2]}" for i, s in enumerate(near))
+            reply = ask(PROMPT.format(first=inside[0], last=inside[-1], lines=lines,
+                                      shortest=shortest, longest=longest))
+            a, b = int(reply["start_line"]), int(reply["end_line"])
+            if not 0 <= a <= b < len(near):
+                print(f"Payoff check, clip {n}: kept (unusable answer {a}-{b})")
                 continue
-            now = max((i for i, s in enumerate(near) if s[0] < end - 0.2), default=0)
-            jobs[n] = (clip, start, end, near, now)
-            lines = "\n".join(f"{i}: {s[2]}" for i, s in enumerate(near))
-            blocks.append(f"CLIP {n} (currently cut after line {now}):\n{lines}")
-        if not jobs:
-            return
-        picks = ask_with_retries(PROMPT.format(count=len(jobs), blocks="\n\n".join(blocks)), ask, waits)
-    except Exception as e:
-        print(f"Payoff check skipped for all clips ({type(e).__name__}: {e})")
-        return
-
-    for n, (clip, start, end, near, now) in jobs.items():
-        pick = picks.get(n)
-        if pick is None or not 0 <= pick < len(near):
-            print(f"Payoff check, clip {n}: no usable answer, end kept")
-            continue
-        if pick == now:
-            print(f"Payoff check, clip {n}: end {end:.1f} already right")
-            continue
-        new = min(near[pick][1] + 0.3, duration)
-        if pick + 1 < len(near):
-            new = min(new, max(near[pick][1], near[pick + 1][0]))
-        if not shortest <= new - start <= longest:
-            print(f"Payoff check, clip {n}: wanted end {new:.1f}, but that makes {new - start:.0f}s "
-                  f"(allowed {shortest:.0f}-{longest:.0f}s), end kept")
-            continue
-        print(f"Payoff check, clip {n}: end {end:.1f} -> {new:.1f}")
-        clip["end"] = round(new, 3)
+            new_start, new_end = max(0.0, near[a][0] - 0.15), min(near[b][1] + 0.3, duration)
+            if a:   # do not reach back into the line before, or forward into the one after
+                new_start = max(new_start, min(near[a - 1][1], near[a][0]))
+            if b + 1 < len(near):
+                new_end = min(new_end, max(near[b][1], near[b + 1][0]))
+            length = new_end - new_start
+            shared = min(end, new_end) - max(start, new_start)
+            if not shortest <= length <= longest:
+                print(f"Payoff check, clip {n}: kept (suggestion was {length:.0f}s long)")
+            elif shared < 0.4 * min(length, end - start):
+                print(f"Payoff check, clip {n}: kept (suggestion moved to a different part)")
+            else:
+                print(f"Payoff check, clip {n}: {start:.1f}-{end:.1f} -> {new_start:.1f}-{new_end:.1f}")
+                clip["start"], clip["end"] = round(new_start, 3), round(new_end, 3)
+        except Exception as e:
+            print(f"Payoff check, clip {n}: kept ({type(e).__name__}: {e})")
