@@ -84,7 +84,7 @@ async function writeQueue(env, items) {
   const r = await fetch(await presign(env, 'PUT', 'queue.json', { tigris: true }), { method: 'PUT', body: JSON.stringify(items) });
   if (!r.ok) throw new Error(`Tigris said ${r.status}`);
 }
-const TYPES = ['general', 'influencer', 'trailer'];
+const TYPES = ['general', 'influencer', 'trailer', 'creator', 'streamer_chat', 'streamer_action', 'gaming', 'anime', 'movie'];
 const dispatchCut = (env, video_url, content_type = 'general') => github(env, '/actions/workflows/cut.yml/dispatches', {
   method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { video_url, content_type } }),
 });
