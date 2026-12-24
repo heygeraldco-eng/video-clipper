@@ -197,12 +197,25 @@ def said(hook, text):
     return bool(plain(hook)) and plain(hook) in plain(text)
 
 
+def join_broken(sents, longest=30.0):
+    """A pause is not always the end of a sentence ("when I was a young ... child").
+    Rejoin a piece with no closing punctuation to one that carries on in lower case."""
+    out = []
+    for start, end, text in sents:
+        if (out and not out[-1][2].rstrip(" \"'").endswith((".", "?", "!", "\u2026"))
+                and text[:1].islower() and end - out[-1][0] <= longest):
+            out[-1] = (out[-1][0], end, out[-1][2] + " " + text)
+        else:
+            out.append((start, end, text))
+    return out
+
+
 def pick(transcript, source, duration, ask=ask):
     """The ranked clips, best first, in the shape main.py expects; None if the call fails."""
     kind = content_types.CURRENT["kind"]
     scores = PODCAST_SCORES if kind == "podcast" else MOVIE_SCORES
     try:
-        sents = clip_polish.sentences(clip_polish.words_from_transcript(transcript))
+        sents = join_broken(clip_polish.sentences(clip_polish.words_from_transcript(transcript)))
         if kind == "podcast":
             rows = [f"[{a:.1f}-{b:.1f}] {t}" for a, b, t in sents]
             prompt = PODCAST_PROMPT

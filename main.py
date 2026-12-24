@@ -4031,7 +4031,10 @@ if __name__ == '__main__':
 
     source_subtitle_band = None
     want_subtitle_band = (not args.skip_analysis
-                          and os.environ.get("AUTO_CAPTIONS", "1").strip() != "0")
+                          and (os.environ.get("AUTO_CAPTIONS", "1").strip() != "0"
+                               # Podcasts often arrive with captions burned in: trim them,
+                               # or ours would sit on top of a cut-off copy.
+                               or content_types.CURRENT.get("kind") == "podcast"))
 
     # Run layout choice + burned-subtitle detection concurrently with ASR
     # (when analyzing a non-light video) so their Gemini HTTP round-trips
