@@ -37,6 +37,7 @@ function NewJob({ onStarted, onError }) {
     try {
       let video_url = url.trim()
       if (mode === 'file') {
+        if (file.size > 5e9) throw new Error('This file is over 5 GB. Put it on Google Drive and paste the link instead.')
         setBusy('Uploading 0%')
         const target = await api('/uploads', 'POST')
         await upload(target.url, file, (p) => setBusy(`Uploading ${p}%`))
