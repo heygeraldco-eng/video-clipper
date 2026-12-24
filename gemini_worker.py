@@ -1,3 +1,4 @@
+import content_types
 import argparse
 import json
 import mimetypes
@@ -381,14 +382,9 @@ Return only:
   ]
 }}
 """
-# Extra instructions for the content type picked on the dashboard (no braces: these get .format()ed).
-if os.environ.get("CONTENT_TYPE") == "influencer":
-    _EXTRA = ("\n\nThis video is an influencer talking to camera. Prefer strong opinions, personal stories, "
-              "surprising claims and practical advice. A good moment opens on a clear hook and contains "
-              "its payoff: never stop before the answer, result or conclusion.\n")
-    SCORE_PROMPT_TEMPLATE += _EXTRA
-    DETAIL_PROMPT_TEMPLATE += _EXTRA
-
+# Extra instructions for the content type picked on the dashboard.
+SCORE_PROMPT_TEMPLATE += content_types.EXTRA
+DETAIL_PROMPT_TEMPLATE += content_types.EXTRA
 
 
 def _strip_code_fences(text: str) -> str:

@@ -38,6 +38,7 @@ import gpu_decode
 import gemini_worker
 import hook_grounding
 import layout_picker
+import content_types
 import llm_backend
 import llm_route
 import yt_account
@@ -4153,9 +4154,8 @@ if __name__ == '__main__':
         else:
             print(f"🔥 Found {len(clips_data['shorts'])} clips!")
 
-            if transcript is not None and os.environ.get("CONTENT_TYPE") == "influencer":
-                import payoff
-                payoff.fix_endings(clips_data['shorts'], transcript, duration)
+            if transcript is not None:
+                content_types.refine(clips_data, transcript, input_video, duration)
 
             if transcript is not None and os.environ.get("CLIP_POLISH", "1").strip() != "0":
                 # The hook shown on screen (AUTO_HOOK=1 draws it in the caption pass)
@@ -4508,6 +4508,7 @@ if __name__ == '__main__':
                     # made. Each worker writes only its own clip dict, so the
                     # re-dump after the pool is race-free.
                     success = render_clip(clip_temp_path, clip_final_path, output_format,
+                                          force_strategy=content_types.FRAMING,
                                           subtitle_band=source_subtitle_band)
                     if success:
                         print(f"   🎞️ Clip {i+1} framed")
