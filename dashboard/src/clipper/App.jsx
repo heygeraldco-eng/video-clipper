@@ -67,7 +67,12 @@ function NewJob({ onStarted, onError }) {
           <option value="general">General (as before)</option>
           <option value="influencer">Influencer</option>
           <option value="trailer">Trailer (whole video, one clip)</option>
-          {['Creator', 'Streamer: chatting', 'Streamer: action', 'Gaming', 'Anime', 'Movie'].map((t) => <option key={t} disabled>{t} (coming soon)</option>)}
+          <option value="creator">Creator</option>
+          <option value="streamer_chat">Streamer: chatting</option>
+          <option value="streamer_action">Streamer: action</option>
+          <option value="gaming">Gaming</option>
+          <option value="anime">Anime</option>
+          <option value="movie">Movie</option>
         </select>
       </label>
       <button className="btn-primary w-full" disabled={!!busy || (mode === 'url' ? !url : !file)}>
