@@ -23,7 +23,7 @@ def ask(prompt):
     from google import genai
     from google.genai import types
     # Keep the client in a variable: a temporary one is closed before the request is sent.
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"timeout": 60_000})
+    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"timeout": 120_000})
     for wait in (5, 15, 30, None):   # "high demand" errors usually pass
         try:
             reply = client.models.generate_content(
