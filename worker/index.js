@@ -95,7 +95,7 @@ async function helper(request, env, path) {
   const items = await readQueue(env);
   if (path === '/helper/next') {
     // A download left unfinished for 2 hours is handed out again.
-    const item = items.find((i) => i.state === 'waiting' || (i.state === 'downloading' && Date.now() - i.claimed > 72e5));
+    const item = items.find((i) => i.state === 'waiting' || (i.state === 'downloading' && Date.now() - i.claimed > 216e5));
     if (!item) return json({});
     Object.assign(item, { state: 'downloading', claimed: Date.now() });
     await writeQueue(env, items);
