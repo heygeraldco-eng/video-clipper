@@ -163,23 +163,34 @@ MOVIE_SCORES = {
 }
 
 
+BACKUP_MODEL = "gemini-3.1-flash-lite"
+
+
 def ask(prompt, schema):
-    """One Gemini call that answers in the given shape. The shape is set here, not in the prompts."""
+    """One Gemini call that answers in the given shape. The shape is set here, not in the prompts.
+    If the chosen model stays busy, the lighter one answers instead, and the log says so."""
     from google import genai
     from google.genai import types
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options={"timeout": 300_000})
-    for wait in (10, 30, 60, None):
-        try:
-            reply = client.models.generate_content(
-                model=os.environ.get("GEMINI_MODEL") or "gemini-3.1-flash-lite", contents=prompt,
-                config=types.GenerateContentConfig(response_mime_type="application/json",
-                                                   response_schema=schema, temperature=0.2))
-            return json.loads(reply.text)
-        except Exception as e:
-            if wait is None:
-                raise
-            print(f"Selection: retrying in {wait}s ({type(e).__name__}: {str(e)[:120]})")
-            time.sleep(wait)
+    chosen = os.environ.get("GEMINI_MODEL") or BACKUP_MODEL
+    models = list(dict.fromkeys([chosen, BACKUP_MODEL]))
+    for model in models:
+        for wait in (15, 45, None):
+            try:
+                reply = client.models.generate_content(
+                    model=model, contents=prompt,
+                    config=types.GenerateContentConfig(response_mime_type="application/json",
+                                                       response_schema=schema, temperature=0.2))
+                answer = json.loads(reply.text)
+                print(f"Selection: answered by {model}")
+                return answer
+            except Exception as e:
+                print(f"Selection: {model} failed ({type(e).__name__}: {str(e)[:120]})")
+                if wait is None:
+                    if model == models[-1]:
+                        raise
+                    break
+                time.sleep(wait)
 
 
 def list_of(numbers, texts):
