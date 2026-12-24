@@ -4496,6 +4496,7 @@ if __name__ == '__main__':
 
                     # Standard path: ffmpeg cut -> render_clip -> hook -> captions -> watermark
                     cut_clip(src_for_clip, clip_temp_path, clip_ss, clip_to, i + 1)
+                    content_types.trim_bars(clip_temp_path)
                     import scene_detection
                     scene_detection.register_clip(clip_temp_path, start)
 

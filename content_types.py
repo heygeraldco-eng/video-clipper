@@ -1,25 +1,23 @@
 """What each dashboard content type changes: what the picker looks for, how the clip is
 framed, and which second check runs. The type arrives in the CONTENT_TYPE variable."""
 import os
+import re
 import subprocess
+from collections import Counter
 
-# style: what to look for. check: "payoff" (talking) or "moments" (action, uses loudness).
-# wide: keep the whole picture over blurred bands instead of following a face.
+# Focus for now: podcasts, movies, TV shows (trailers run through trailer.py).
+# style: what to look for. check: "payoff" (talking) or "moments" (scenes, uses loudness).
+# wide: keep the whole picture over blurred bands. bars: remove the film's own black bars.
 TYPES = {
-    "influencer": {"check": "payoff", "style": "an influencer talking to camera. Prefer strong opinions, "
-                   "personal stories, surprising claims and practical advice"},
-    "streamer_chat": {"check": "payoff", "style": "a streamer chatting. Prefer funny or surprising stories, "
-                      "hot takes and reactions to chat that make sense without having watched the stream"},
-    "creator": {"check": "moments", "style": "a creator video with challenges and fast action. Prefer high "
-                "stakes, reveals, wins and losses and big reactions, with enough setup to know what is at risk"},
-    "streamer_action": {"check": "moments", "wide": True, "style": "a stream full of action. Prefer sudden "
-                        "events and big reactions, including a few seconds of what led to them"},
-    "gaming": {"check": "moments", "wide": True, "style": "gameplay. Prefer clutch plays, wins, funny fails, "
-               "jump scares and loud reactions, including a few seconds of the build-up"},
-    "anime": {"check": "moments", "wide": True, "style": "an anime. Prefer complete scenes: fights, reveals, "
-              "emotional or funny moments that work on their own. Avoid openings, endings and recaps"},
-    "movie": {"check": "moments", "wide": True, "style": "a movie. Prefer complete scenes that work on their "
-              "own: confrontations, twists, great lines. Avoid credits and studio logos"},
+    "podcast": {"check": "payoff", "longest": 75, "style": "a podcast or interview. Prefer personal stories, "
+                "strong opinions, disagreements, surprising facts and useful advice. Keep the question when "
+                "the answer makes no sense without it"},
+    "movie": {"check": "moments", "longest": 90, "wide": True, "bars": True, "style": "a movie. Prefer complete "
+              "scenes that work on their own: confrontations, twists, great lines, emotional or funny "
+              "exchanges and big action. Avoid credits, studio logos and scenes that give away the ending"},
+    "tv": {"check": "moments", "longest": 90, "wide": True, "bars": True, "style": "a TV show episode. Prefer "
+           "complete scenes that work on their own: conflicts, reveals, jokes with their setup and emotional "
+           "moments. Avoid the intro, the recap, next-episode previews and credits"},
 }
 
 CURRENT = TYPES.get(os.environ.get("CONTENT_TYPE", ""), {})
@@ -38,6 +36,49 @@ Return JSON: {{"clips": [{{"start": <seconds>, "end": <seconds>, "title": "<shor
 Write title, hook and description in the language of the video.
 
 {lines}"""
+
+
+def black_bars(source):
+    """A crop filter that removes a movie's own top and bottom black bars, or nothing."""
+    size = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                    "stream=width,height", "-of", "csv=p=0:s=x", source], text=True)
+    height = int(size.strip().split("x")[1])
+    log = subprocess.run(["ffmpeg", "-i", source, "-an", "-vf", "fps=2,cropdetect=limit=24:round=2:reset=1",
+                          "-f", "null", "-"], capture_output=True, text=True, errors="replace").stderr
+    seen = Counter((int(h), int(y)) for h, y in re.findall(r"crop=\d+:(\d+):\d+:(\d+)", log))
+    if not seen:
+        return ""
+    (h, y), count = seen.most_common(1)[0]
+    # only real letterboxing: the same bars in much of the video, equal top and bottom
+    if count < 0.3 * sum(seen.values()) or not 0.5 * height <= h < 0.97 * height or abs(height - h - 2 * y) > 8:
+        return ""
+    print(f"Removing black bars: picture height {height} -> {h}")
+    return f"crop=iw:{h}:0:{y}"
+
+
+def trim_bars(path):
+    """Movies and TV: cut the black bars off one clip before it is framed."""
+    if not CURRENT.get("bars"):
+        return
+    try:
+        crop = black_bars(path)
+        if crop:
+            out = path + ".nobars.mp4"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", path, "-vf", crop, "-c:v", "libx264",
+                            "-preset", "veryfast", "-crf", "16", "-c:a", "copy", out], check=True)
+            os.replace(out, path)
+    except Exception as e:
+        print(f"Black bars left in ({type(e).__name__}: {e})")
+
+
+def whole_lines(start, end, sents, duration):
+    """Never start or stop in the middle of a spoken sentence."""
+    for a, b, _ in sents:
+        if a < start < b:
+            start = a - 0.15
+        if a < end < b:
+            end = b + 0.3
+    return max(0.0, start), min(end, duration)
 
 
 def loudness(source, step=0.5):
@@ -88,7 +129,7 @@ def pick_moments(shorts, transcript, source, duration, ask=None, shortest=15, lo
             lines=timed_lines(sents, loudness(source))))
         picked = []
         for c in reply["clips"]:
-            start, end = max(0.0, float(c["start"])), min(float(c["end"]), duration)
+            start, end = whole_lines(float(c["start"]), float(c["end"]), sents, duration)
             overlaps = any(min(end, p["end"]) - max(start, p["start"]) > 0.3 * (end - start) for p in picked)
             if not shortest <= end - start <= longest + 1 or overlaps:
                 continue
@@ -111,6 +152,7 @@ def refine(clips_data, transcript, source, duration):
     check = CURRENT.get("check")
     if check == "payoff":
         import payoff
-        payoff.fix_endings(clips_data["shorts"], transcript, duration)
+        payoff.fix_endings(clips_data["shorts"], transcript, duration, longest=CURRENT["longest"])
     elif check == "moments":
-        clips_data["shorts"] = pick_moments(clips_data["shorts"], transcript, source, duration)
+        clips_data["shorts"] = pick_moments(clips_data["shorts"], transcript, source, duration,
+                                            longest=CURRENT["longest"])
