@@ -29,7 +29,7 @@ function Login({ onDone }) {
 function NewJob({ onStarted, onError }) {
   const [mode, setMode] = useState('url')
   const [url, setUrl] = useState('')
-  const [type, setType] = useState('general')
+  const [type, setType] = useState('podcast')
   const [file, setFile] = useState(null)
   const [busy, setBusy] = useState('')
   const submit = async (e) => {
@@ -64,15 +64,10 @@ function NewJob({ onStarted, onError }) {
       )}
       <label className="block space-y-1 text-sm text-ink2">type of video
         <select className="input-field" value={type} onChange={(e) => setType(e.target.value)}>
-          <option value="general">General (as before)</option>
-          <option value="influencer">Influencer</option>
-          <option value="trailer">Trailer (whole video, one clip)</option>
-          <option value="creator">Creator</option>
-          <option value="streamer_chat">Streamer: chatting</option>
-          <option value="streamer_action">Streamer: action</option>
-          <option value="gaming">Gaming</option>
-          <option value="anime">Anime</option>
+          <option value="podcast">Podcast</option>
           <option value="movie">Movie</option>
+          <option value="tv">TV show</option>
+          <option value="trailer">Trailer (whole video, one clip)</option>
         </select>
       </label>
       <button className="btn-primary w-full" disabled={!!busy || (mode === 'url' ? !url : !file)}>
