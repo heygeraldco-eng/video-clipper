@@ -18,7 +18,7 @@ on:
 jobs:
   clip:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300   # long films: transcription and clips take a while
     env:
       AWS_ACCESS_KEY_ID: ${{ secrets.B2_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.B2_APPLICATION_KEY }}
@@ -69,9 +69,9 @@ jobs:
             pip install -q -U --pre "yt-dlp[default,curl-cffi]"
             EXTRA=()
             [[ "$VIDEO_URL" == *kick.com* ]] && EXTRA=(--impersonate chrome)
-            yt-dlp --no-playlist --js-runtimes node "${EXTRA[@]}" --match-filters "duration<=?5400 & !is_live" \
+            yt-dlp --no-playlist --js-runtimes node "${EXTRA[@]}" --match-filters "duration<=?14400 & !is_live" \
               -f 'bv*[height<=1080]+ba/b[height<=1080]/b' --merge-output-format mp4 -o input.mp4 -- "$VIDEO_URL"
-            [ -f input.mp4 ] || { echo "Nothing downloaded: live streams and videos over 90 minutes are not supported yet."; exit 1; }
+            [ -f input.mp4 ] || { echo "Nothing downloaded: live streams and videos over 4 hours are not supported."; exit 1; }
           elif [[ "$VIDEO_URL" == b2:sources/* ]]; then
             # Uploaded from the dashboard straight into the bucket
             aws s3 cp "s3://$BUCKET/${VIDEO_URL#b2:}" input.mp4 --endpoint-url "$ENDPOINT"
@@ -135,6 +135,14 @@ jobs:
           AWS_DEFAULT_REGION: auto
         run: |
           AWS_CONFIG_FILE="$RUNNER_TEMP/tigris.cfg" aws s3 rm "s3://$TIGRIS_BUCKET/${VIDEO_URL#tigris:}" --endpoint-url https://t3.storage.dev
+
+      - name: Remove the uploaded source from Backblaze
+        # Films are big and only 10 GB is free. A failed run keeps the file for a retry.
+        if: success() && startsWith(inputs.video_url, 'b2:sources/')
+        continue-on-error: true
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
+        run: aws s3 rm "s3://$BUCKET/${VIDEO_URL#b2:}" --endpoint-url "$ENDPOINT"
 
       - name: Finish the job record
         if: always() && env.JOB != ''
