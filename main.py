@@ -39,6 +39,7 @@ import gemini_worker
 import hook_grounding
 import layout_picker
 import content_types
+import selector
 import llm_backend
 import llm_route
 import yt_account
@@ -3866,7 +3867,7 @@ if __name__ == '__main__':
             try:
                 t = transcribe_video(audio_path)
                 early["transcript"] = t
-                if audio_duration and not speech_is_sparse(t, audio_duration):
+                if audio_duration and not content_types.CURRENT and not speech_is_sparse(t, audio_duration):
                     early["clips"] = get_viral_clips(t, audio_duration,
                                                      viewer_clips=viewer_clips)
             except Exception as e:
@@ -4141,7 +4142,10 @@ if __name__ == '__main__':
             print("♻️ Using the clips Gemini picked while the video downloaded.")
             clips_data = early_clips
         elif transcript is not None:
-            clips_data = get_viral_clips(transcript, duration, viewer_clips=viewer_clips)
+            clips_data = (selector.pick(transcript, input_video, duration)
+                          if content_types.CURRENT else None)
+            if clips_data is None:
+                clips_data = get_viral_clips(transcript, duration, viewer_clips=viewer_clips)
         else:
             clips_data = get_visual_clips(input_video, duration, viewer_clips=viewer_clips)
 
@@ -4154,10 +4158,8 @@ if __name__ == '__main__':
         else:
             print(f"🔥 Found {len(clips_data['shorts'])} clips!")
 
-            if transcript is not None:
-                content_types.refine(clips_data, transcript, input_video, duration)
-
-            if transcript is not None and os.environ.get("CLIP_POLISH", "1").strip() != "0":
+            if (transcript is not None and not content_types.CURRENT   # selector.py checks its own hooks
+                    and os.environ.get("CLIP_POLISH", "1").strip() != "0"):
                 # The hook shown on screen (AUTO_HOOK=1 draws it in the caption pass)
                 # must be said in the finished clip: clip_polish.choose_hooks.
                 try:

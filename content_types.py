@@ -1,41 +1,20 @@
-"""What each dashboard content type changes: what the picker looks for, how the clip is
-framed, and which second check runs. The type arrives in the CONTENT_TYPE variable."""
+"""What each dashboard content type changes: how clips are chosen (selector.py) and framed.
+The type arrives in the CONTENT_TYPE variable."""
 import os
 import re
 import subprocess
 from collections import Counter
 
-# Focus for now: podcasts, movies, TV shows (trailers run through trailer.py).
-# style: what to look for. check: "payoff" (talking) or "moments" (scenes, uses loudness).
 # wide: keep the whole picture over blurred bands. bars: remove the film's own black bars.
 TYPES = {
-    "podcast": {"check": "payoff", "longest": 75, "style": "a podcast or interview. Prefer personal stories, "
-                "strong opinions, disagreements, surprising facts and useful advice. Keep the question when "
-                "the answer makes no sense without it"},
-    "movie": {"check": "moments", "longest": 90, "wide": True, "bars": True, "style": "a movie. Prefer complete "
-              "scenes that work on their own: confrontations, twists, great lines, emotional or funny "
-              "exchanges and big action. Avoid credits, studio logos and scenes that give away the ending"},
-    "tv": {"check": "moments", "longest": 90, "wide": True, "bars": True, "style": "a TV show episode. Prefer "
-           "complete scenes that work on their own: conflicts, reveals, jokes with their setup and emotional "
-           "moments. Avoid the intro, the recap, next-episode previews and credits"},
+    "podcast": {"kind": "podcast"},
+    "movie": {"kind": "movie", "wide": True, "bars": True},
+    "tv": {"kind": "episode", "wide": True, "bars": True},
 }
 
 CURRENT = TYPES.get(os.environ.get("CONTENT_TYPE", ""), {})
 FRAMING = "WIDE" if CURRENT.get("wide") else None
-# Added to the picker's prompts. No braces: they get .format()ed.
-EXTRA = (f"\n\nThis video is {CURRENT['style']}. A good moment opens on a clear hook and contains its payoff: "
-         "never stop before the answer, result or conclusion.\n") if CURRENT else ""
-
-PROMPT = """This video is {style}.
-Below is its sound, line by line, with times in seconds. [LOUD] marks sudden or intense sound
-(shouting, impacts, cheering, music hits). Loud stretches without speech are often the action itself.
-Pick the {count} best separate moments, best first. Each must last {shortest} to {longest} seconds,
-make sense to someone who saw nothing before it, and end after its payoff, not on the build-up.
-Return JSON: {{"clips": [{{"start": <seconds>, "end": <seconds>, "title": "<short title>",
-"hook": "<words said inside the clip, at most 10>", "description": "<caption for TikTok>"}}]}}.
-Write title, hook and description in the language of the video.
-
-{lines}"""
+EXTRA = ""   # gemini_worker.py adds this to the old picker's prompts; nothing to add now
 
 
 def black_bars(source):
@@ -116,43 +95,3 @@ def timed_lines(sents, levels, step=0.5):
         else:
             i += 1
     return "\n".join(f"[{a:.1f}-{b:.1f}] {t}" for a, b, t in sorted(rows))
-
-
-def pick_moments(shorts, transcript, source, duration, ask=None, shortest=15, longest=75):
-    """New clip list chosen with loudness in view; the picker's own list if anything goes wrong."""
-    import clip_polish
-    import payoff
-    try:
-        sents = clip_polish.sentences(clip_polish.words_from_transcript(transcript))
-        reply = (ask or payoff.ask)(PROMPT.format(
-            style=CURRENT["style"], count=max(len(shorts), 3), shortest=shortest, longest=longest,
-            lines=timed_lines(sents, loudness(source))))
-        picked = []
-        for c in reply["clips"]:
-            start, end = whole_lines(float(c["start"]), float(c["end"]), sents, duration)
-            overlaps = any(min(end, p["end"]) - max(start, p["start"]) > 0.3 * (end - start) for p in picked)
-            if not shortest <= end - start <= longest + 1 or overlaps:
-                continue
-            picked.append({"start": round(start, 3), "end": round(end, 3),
-                           "video_title_for_youtube_short": str(c.get("title", "Clip")),
-                           "viral_hook_text": str(c.get("hook", "")),
-                           "video_description_for_tiktok": str(c.get("description", "")),
-                           "video_description_for_instagram": str(c.get("description", ""))})
-        if not picked:
-            raise ValueError("no usable moments in the answer")
-        for n, c in enumerate(picked, 1):
-            print(f"Moment {n}: {c['start']:.1f}-{c['end']:.1f} {c['video_title_for_youtube_short'][:60]}")
-        return picked
-    except Exception as e:
-        print(f"Moment picking skipped ({type(e).__name__}: {e}); keeping the first picks.")
-        return shorts
-
-
-def refine(clips_data, transcript, source, duration):
-    check = CURRENT.get("check")
-    if check == "payoff":
-        import payoff
-        payoff.fix_endings(clips_data["shorts"], transcript, duration, longest=CURRENT["longest"])
-    elif check == "moments":
-        clips_data["shorts"] = pick_moments(clips_data["shorts"], transcript, source, duration,
-                                            longest=CURRENT["longest"])
