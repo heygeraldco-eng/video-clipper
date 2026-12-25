@@ -11,6 +11,19 @@ on:
         type: choice
         options: [podcast, movie, tv, trailer, general]
         default: podcast
+      task:
+        description: "clips = pick automatically; transcribe = transcript only; times = cut given times"
+        type: choice
+        options: [clips, transcribe, times]
+        default: clips
+      from_job:
+        description: "times only: the transcript's id"
+        type: string
+        default: ""
+      times:
+        description: "times only: the clips as JSON"
+        type: string
+        default: ""
       gemini_model:
         description: "Optional: model that picks the clips (blank = gemini-3.1-flash-lite)"
         type: string
@@ -29,6 +42,7 @@ jobs:
       BUCKET: ${{ secrets.B2_BUCKET }}
       TIGRIS_BUCKET: ${{ secrets.TIGRIS_BUCKET }}
       ENDPOINT: ${{ secrets.B2_ENDPOINT }}
+      TASK: ${{ inputs.task }}
     steps:
       - uses: actions/checkout@v4
 
@@ -36,6 +50,7 @@ jobs:
         run: |
           JOB="$(date -u +%Y%m%d-%H%M%S)-$GITHUB_RUN_ID"
           echo "JOB=$JOB" >> "$GITHUB_ENV"
+          [ "$TASK" = "transcribe" ] && exit 0
           echo "{\"state\":\"running\",\"run_id\":\"$GITHUB_RUN_ID\"}" > status.json
           aws s3 cp status.json "s3://$BUCKET/jobs/$JOB/status.json" --endpoint-url "$ENDPOINT"
 
@@ -98,6 +113,9 @@ jobs:
 
       - name: Cut the clips
         env:
+          VIDEO_URL: ${{ inputs.video_url }}
+          FROM_JOB: ${{ inputs.from_job }}
+          CLIPS_JSON: ${{ inputs.times }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           WHISPER_MODEL: small
           WHISPER_DEVICE: cpu
@@ -111,14 +129,32 @@ jobs:
           CONTENT_TYPE: ${{ inputs.content_type }}
           PYTHONUNBUFFERED: "1"   # log lines appear when they happen, with true times
         run: |
-          if [ -n "$MODEL_IN" ]; then export GEMINI_MODEL="$MODEL_IN"; fi
-          if [ "$CONTENT_TYPE" = "trailer" ]; then
+          # The typed model only chooses the clips: its free quota is small, so the other steps
+          # stay on the usual one. "general" still uses the old picker, which reads GEMINI_MODEL.
+          if [ -n "$MODEL_IN" ]; then
+            export SELECT_MODEL="$MODEL_IN"
+            if [ "$CONTENT_TYPE" = "general" ]; then export GEMINI_MODEL="$MODEL_IN"; fi
+          fi
+          if [ "$TASK" = "transcribe" ]; then
+            python times.py transcribe input.mp4
+          elif [ "$TASK" = "times" ]; then
+            aws s3 cp "s3://$BUCKET/transcripts/$FROM_JOB/transcript.json" saved.json --endpoint-url "$ENDPOINT"
+            python times.py clips input.mp4
+            CLIPS_FILE=clips.json python main.py --input input.mp4 --output output/ --format vertical --transcript saved.json
+          elif [ "$CONTENT_TYPE" = "trailer" ]; then
             python trailer.py input.mp4
           else
             python main.py --input input.mp4 --output output/ --format vertical
           fi
 
+      - name: Save the transcript
+        if: env.TASK == 'transcribe'
+        env:
+          KIND: ${{ inputs.content_type }}
+        run: aws s3 cp transcript "s3://$BUCKET/transcripts/$JOB-$KIND/" --recursive --endpoint-url "$ENDPOINT"
+
       - name: Package and upload
+        if: env.TASK != 'transcribe'
         run: |
           python package_clips.py output package --job "$JOB"
           # manifest.json goes last: when it exists, every clip is there
@@ -127,7 +163,7 @@ jobs:
           echo "Saved to jobs/$JOB/" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Remove the YouTube source from Tigris
-        if: success() && startsWith(inputs.video_url, 'tigris:yt/')
+        if: success() && env.TASK == 'clips' && startsWith(inputs.video_url, 'tigris:yt/')
         continue-on-error: true
         env:
           VIDEO_URL: ${{ inputs.video_url }}
@@ -139,14 +175,14 @@ jobs:
 
       - name: Remove the uploaded source from Backblaze
         # Films are big and only 10 GB is free. A failed run keeps the file for a retry.
-        if: success() && startsWith(inputs.video_url, 'b2:sources/')
+        if: success() && env.TASK == 'clips' && startsWith(inputs.video_url, 'b2:sources/')
         continue-on-error: true
         env:
           VIDEO_URL: ${{ inputs.video_url }}
         run: aws s3 rm "s3://$BUCKET/${VIDEO_URL#b2:}" --endpoint-url "$ENDPOINT"
 
       - name: Finish the job record
-        if: always() && env.JOB != ''
+        if: always() && env.JOB != '' && env.TASK != 'transcribe'
         env:
           RESULT: ${{ job.status == 'success' && 'done' || 'failed' }}
         run: |
