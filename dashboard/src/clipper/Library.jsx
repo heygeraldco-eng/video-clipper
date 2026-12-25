@@ -61,15 +61,19 @@ export default function Library({ kind, onPick }) {
       </label>
       {status && <p className="text-xs text-muted">{status}</p>}
       {!items && !status && <Loader2 size={16} className="animate-spin text-muted" />}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-2">
         {items?.filter((a) => !kind || a.kind === kind).map((a) => (
-          <div key={a.id} className="rounded-lg border border-white/10 p-2 space-y-1">
+          <div key={a.id} className="min-w-0 space-y-1.5 rounded-lg border border-[#2a2d32] bg-[#1f2125] p-1.5">
             <button className="block w-full" disabled={!onPick} onClick={() => onPick(a)} aria-label={`use ${a.name}`}>
               {a.kind === 'image' ? <Thumb id={a.id} /> : <div className="flex h-20 items-center justify-center text-muted"><Music size={28} /></div>}
             </button>
-            <input className="input-field w-full text-xs" defaultValue={a.name} aria-label="name"
+            <input className="w-full min-w-0 rounded-md border border-transparent bg-black/30 px-2 py-1 text-xs text-ink outline-none focus:border-brass" defaultValue={a.name} aria-label="name"
               onBlur={(e) => e.target.value !== a.name && api('/library', 'POST', { id: a.id, kind: a.kind, name: e.target.value }).then(load, fail)} />
-            <button className="btn-danger text-xs" onClick={() => remove(a)}>{doomed === a.id ? 'Tap again to delete' : <Trash2 size={12} />}</button>
+            <button type="button" onClick={() => remove(a)} onBlur={() => setDoomed('')}
+              aria-label={doomed === a.id ? `confirm delete ${a.name}` : `delete ${a.name}`} title={doomed === a.id ? 'Tap again to delete' : 'Delete'}
+              className={`flex h-7 w-full items-center justify-center gap-1 whitespace-nowrap rounded-md text-xs ${doomed === a.id ? 'bg-danger font-semibold text-black' : 'text-muted hover:bg-danger/15 hover:text-danger'}`}>
+              <Trash2 size={13} />{doomed === a.id && 'Delete?'}
+            </button>
           </div>
         ))}
       </div>

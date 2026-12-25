@@ -438,7 +438,7 @@ export default function Editor({ jobId, clip, demo = false }) {
           <input type="range" className="w-full accent-brass" min={min} max={max} value={item[k]} onChange={(ev) => editItem(item.id, { [k]: Number(ev.target.value) })} />
         </label>
       ))}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <button type="button" className={chip} onClick={() => addItem({ ...item, id: `${Date.now()}`, y: Math.min(100, item.y + 8) })}>Duplicate</button>
         <button type="button" className={chip} onClick={() => setS((p) => ({ ...p, items: [...p.items.filter((it) => it.id !== item.id), item] }))}>To front</button>
         <button type="button" className={`${chip} !text-danger`} onClick={() => setS((p) => ({ ...p, items: p.items.filter((it) => it.id !== item.id) }))}><Trash2 size={13} />Delete</button>
@@ -474,7 +474,7 @@ export default function Editor({ jobId, clip, demo = false }) {
             {g.map((w, k) => (
               <span key={w.n} className="flex items-center">
                 {k > 0 && <button type="button" className="px-1 text-muted" title="split here" onClick={() => editWord(w.n, { br: true })}>✂</button>}
-                <input className={`${field} !w-24 !py-1`} value={words[w.n].word} onChange={(ev) => editWord(w.n, { word: ev.target.value })} />
+                <input className={`${field} !w-20 !py-1`} value={words[w.n].word} onChange={(ev) => editWord(w.n, { word: ev.target.value })} />
               </span>
             ))}
           </div>
@@ -644,7 +644,7 @@ export default function Editor({ jobId, clip, demo = false }) {
 
   const toolButton = (id, name, Icon, wide) => (
     <button key={id} type="button" onClick={() => pick(id)}
-      className={`flex shrink-0 flex-col items-center gap-1.5 rounded-lg py-2.5 text-[11px] ${wide ? 'w-16' : 'w-14'} ${tool === id && (wide || sheet) ? 'bg-brass/10 text-brass' : 'text-muted hover:bg-white/5 hover:text-ink'}`}>
+      className={`flex shrink-0 flex-col items-center gap-1.5 rounded-lg py-2.5 text-[11px] ${wide ? 'w-14 xl:w-16' : 'w-14'} ${tool === id && (wide || sheet) ? 'bg-brass/10 text-brass' : 'text-muted hover:bg-white/5 hover:text-ink'}`}>
       <Icon size={18} strokeWidth={1.6} />{name}
     </button>
   )
@@ -679,8 +679,8 @@ export default function Editor({ jobId, clip, demo = false }) {
         </nav>
         <div className="flex min-h-0 min-w-0 grow flex-col gap-2 p-2">
           <div className="flex min-h-0 grow gap-2">
-            <aside className={`${card} hidden w-[340px] shrink-0 md:flex lg:w-[380px]`}>
-              <nav className="flex w-[76px] shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-[#222428] py-2">{TOOLS.map(([id, name, Icon]) => toolButton(id, name, Icon, true))}</nav>
+            <aside className={`${card} hidden w-[290px] shrink-0 md:flex lg:w-[320px] xl:w-[380px]`}>
+              <nav className="flex w-16 shrink-0 flex-col xl:w-[76px] items-center gap-1 overflow-y-auto border-r border-[#222428] py-2">{TOOLS.map(([id, name, Icon]) => toolButton(id, name, Icon, true))}</nav>
               <div className="flex min-w-0 grow flex-col">
                 {heading(...TITLES[tool])}
                 <div className="min-h-0 grow overflow-y-auto p-3">{panel}</div>
@@ -712,7 +712,7 @@ export default function Editor({ jobId, clip, demo = false }) {
               </div>
             </main>
 
-            <aside className={`${card} hidden w-72 shrink-0 flex-col lg:flex`}>
+            <aside className={`${card} hidden w-64 shrink-0 flex-col lg:flex xl:w-72`}>
               {heading('Inspector', TITLES[tool][0])}
               <div className="min-h-0 grow overflow-y-auto p-3">{inspector}</div>
             </aside>
