@@ -343,8 +343,8 @@ async function api(request, env, url) {
       ids.push(a.asset);
     }
     // "Big invert" captions: each overlay picture is twice as tall, with a letter mask in the
-    // lower half. Where the mask is white the video becomes 255 - 0.55 * video.
-    const lift = "lutrgb=r='255-val*0.55':g='255-val*0.55':b='255-val*0.55'";
+    // lower half. Where the mask is white the video is blurred and becomes 255 - 0.45 * video.
+    const lift = "gblur=sigma=12:steps=2,lutrgb=r='255-val*0.45':g='255-val*0.45':b='255-val*0.45'";
     let filter = !invert ? '[0:v][1:v]overlay=0:0:eof_action=repeat,format=yuv420p[v]'
       : '[1:v]format=rgba,split[o1][o2];[o1]crop=1080:1920:0:0[top];[o2]crop=1080:1920:0:1920,alphaextract,format=gbrp[mask];' +
         `[0:v]scale=1080:1920,format=gbrp,split[b1][b2];[b2]${lift}[inv];[b1][inv][mask]maskedmerge[mix];` +
