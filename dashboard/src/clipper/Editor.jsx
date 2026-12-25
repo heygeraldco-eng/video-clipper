@@ -35,7 +35,7 @@ function groups(words) {
 const HOOKS = { white: ['#fff', '#111'], black: ['#111', '#fff'], yellow: ['#ffe600', '#111'], red: ['#e11d48', '#fff'], outline: [null, '#fff'] }
 
 // Caption styles. A line can override any of these; the override lives on its words (w.cap).
-export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50 }, reveal: { name: 'Word reveal', font: 'Inter', size: 72, y: 88 }, spaced: { name: 'Spaced type', font: 'Inter', size: 80, y: 58 }, boxes: { name: 'Red & yellow', font: 'Jost', size: 56, x: 5, y: 57 } }
+export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50 }, reveal: { name: 'Word reveal', font: 'Inter', size: 72, y: 88 }, spaced: { name: 'Spaced type', font: 'Inter', size: 80, y: 58 }, boxes: { name: 'Red & yellow', font: 'Jost', size: 56, x: 5, y: 57 }, yellow: { name: 'Clean yellow', font: 'Montserrat', size: 44, colour: '#ffe62e', y: 67 } }
 const capStyle = (s, g) => ({ ...s, ...g[0].cap })
 const lineAt = (caps, t) => caps.findIndex((g, n) => t >= g[0].start && t < Math.min(g[g.length - 1].end + 0.3, caps[n + 1]?.[0].start ?? Infinity))
 // "Word reveal": the line builds up as it is spoken. A new word comes in faded and small for
@@ -120,6 +120,21 @@ function boxLine(ctx, t, c, g) {
     ctx.fillStyle = '#eefc2f'; ctx.fillRect(left, mid - big * 0.64, width, big * 1.28)
     ctx.fillStyle = '#111'; ctx.fillText(word, left + pad * 1.2, mid)
   }
+  ctx.restore()
+}
+
+// "Clean yellow": the whole phrase in one colour with a soft shadow. No animation.
+function plainLine(ctx, c, g) {
+  ctx.save()
+  ctx.font = font(c.font, c.size); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+  const rows = []
+  for (const w of g) {
+    const next = rows.length ? `${rows[rows.length - 1]} ${w.word}` : w.word
+    if (rows.length && ctx.measureText(next).width <= W - 120) rows[rows.length - 1] = next
+    else rows.push(w.word)
+  }
+  ctx.fillStyle = c.colour; ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 3
+  rows.forEach((row, r) => ctx.fillText(row, (W * c.x) / 100, (H * c.y) / 100 + (r - (rows.length - 1) / 2) * c.size * 1.25))
   ctx.restore()
 }
 
@@ -223,6 +238,7 @@ function draw(ctx, t, s, caps, imgs, video) {
   else if (c.preset === 'reveal') revealLine(ctx, t, c, caps[i])
   else if (c.preset === 'spaced') spacedWord(ctx, t, c, caps[i])
   else if (c.preset === 'boxes') boxLine(ctx, t, c, caps[i])
+  else if (c.preset === 'yellow') plainLine(ctx, c, caps[i])
   else text(caps[i], c.size, H * c.y / 100, (w) => (t >= w.start && t < w.end ? c.colour : '#fff'), undefined, '#000', c.font, (W * c.x) / 100)
 }
 
@@ -519,7 +535,7 @@ export default function Editor({ jobId, clip }) {
       setWords((p) => p.map((w) => (w.cap ? { ...w, cap: Object.fromEntries(Object.entries(w.cap).filter(([k]) => !(k in change))) } : w)))
     }
   }
-  const pickPreset = (id) => setCap({ preset: id, font: PRESETS[id].font, size: PRESETS[id].size, y: PRESETS[id].y, x: PRESETS[id].x ?? 50 })
+  const pickPreset = (id) => setCap({ preset: id, font: PRESETS[id].font, size: PRESETS[id].size, y: PRESETS[id].y, x: PRESETS[id].x ?? 50, ...(PRESETS[id].colour && { colour: PRESETS[id].colour }) })
 
   useEffect(() => {
     if (!document.getElementById('clip-fonts')) {
@@ -749,8 +765,8 @@ export default function Editor({ jobId, clip }) {
               className={`rounded-md bg-[#1f2125] px-3 py-1.5 text-sm text-ink ${cs.font === f ? 'ring-1 ring-brass' : ''}`}>{f}</button>
           ))}
         </div>
-        {cs.preset === 'classic' && (<>
-          {cap('Highlight colour')}
+        {(cs.preset === 'classic' || cs.preset === 'yellow') && (<>
+          {cap(cs.preset === 'yellow' ? 'Text colour' : 'Highlight colour')}
           <div className="flex flex-wrap items-center gap-2">
             {['#ffe600', '#ffffff', '#22d3ee', '#4ade80', '#f472b6', '#fb923c'].map((c) => (
               <button key={c} type="button" aria-label={c} onClick={() => setCap({ colour: c })}
@@ -759,7 +775,7 @@ export default function Editor({ jobId, clip }) {
             <input type="color" value={cs.colour} onChange={(ev) => setCap({ colour: ev.target.value })} aria-label="custom colour" className="h-7 w-7 rounded bg-transparent" />
           </div>
         </>)}
-        {[['Size', 'size', 40, 320], ['Left to right', 'x', 0, 100], ['Top to bottom', 'y', 0, 100]].map(([name, k, min, max]) => (
+        {[['Size', 'size', 28, 320], ['Left to right', 'x', 0, 100], ['Top to bottom', 'y', 0, 100]].map(([name, k, min, max]) => (
           <label key={k} className="block text-xs text-ink2">{name}<span className="float-right text-muted">{Math.round(cs[k])}</span>
             <input type="range" className="w-full accent-brass" min={min} max={max} value={cs[k]} onChange={(ev) => setCap({ [k]: Number(ev.target.value) })} />
           </label>
