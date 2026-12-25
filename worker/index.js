@@ -321,7 +321,7 @@ async function api(request, env, url) {
   if (au && method === 'GET') return json({ url: `/api/audio-file/${au[1]}` });
 
   if (path === '/exports' && method === 'POST') {
-    const { job, clip, start, end, durations, audio = [], orig = 1, sync = 0 } = await request.json().catch(() => ({}));
+    const { job, clip, start, end, durations, audio = [], orig = 1, sync = 0, invert = false } = await request.json().catch(() => ({}));
     if (!/^\d{8}-\d{6}-\d+$/.test(job) || !/^clip_\d+$/.test(clip) || !(start >= 0 && end > start) ||
         !Array.isArray(durations) || !durations.length || durations.length > 900 || !durations.every((d) => d > 0)) {
       return fail(400, 'Bad export request');
@@ -342,7 +342,13 @@ async function api(request, env, url) {
         `${fade('in', a.fadeIn, 0)}${fade('out', a.fadeOut, Math.max(0, len - a.fadeOut))},adelay=${Math.round(at * 1000)}:all=1[s${ids.length}]`);
       ids.push(a.asset);
     }
-    let filter = '[0:v][1:v]overlay=0:0:eof_action=repeat,format=yuv420p[v]';
+    // "Big invert" captions: each overlay picture is twice as tall, with a letter mask in the
+    // lower half. Where the mask is white the video becomes 255 - 0.55 * video.
+    const lift = "lutrgb=r='255-val*0.55':g='255-val*0.55':b='255-val*0.55'";
+    let filter = !invert ? '[0:v][1:v]overlay=0:0:eof_action=repeat,format=yuv420p[v]'
+      : '[1:v]format=rgba,split[o1][o2];[o1]crop=1080:1920:0:0[top];[o2]crop=1080:1920:0:1920,alphaextract,format=gbrp[mask];' +
+        `[0:v]scale=1080:1920,format=gbrp,split[b1][b2];[b2]${lift}[inv];[b1][inv][mask]maskedmerge[mix];` +
+        '[mix][top]overlay=0:0:eof_action=repeat,format=yuv420p[v]';
     const mix = ids.length > 0 || orig !== 1 || sync !== 0;
     // sync > 0 delays the speech (use when the mouth lags the voice); sync < 0 brings it forward.
     const nudge = sync > 0 ? `,adelay=${Math.round(sync)}:all=1` : sync < 0 ? `,atrim=start=${(-sync / 1000).toFixed(3)},asetpts=PTS-STARTPTS` : '';
