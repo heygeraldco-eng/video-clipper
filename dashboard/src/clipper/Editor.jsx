@@ -6,7 +6,7 @@ import Library from './Library'
 // One draw function makes both the preview and the exported overlay, so they match.
 const W = 1080, H = 1920
 const FONTS = ['Montserrat', 'Anton', 'Archivo Black', 'Bebas Neue', 'Poppins', 'Bangers', 'Inter']
-const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Bebas+Neue&family=Bangers&family=Inter:ital,wght@0,800;1,800&family=Poppins:wght@800&family=Montserrat:wght@800&display=swap'
+const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Bebas+Neue&family=Bangers&family=Inter:ital,wght@0,300;0,800;1,800&family=Poppins:wght@800&family=Montserrat:wght@800&display=swap'
 const font = (s, size) => `${s === 'Montserrat' || s === 'Poppins' || s === 'Inter' ? 800 : 400} ${size}px "${s}"`
 
 function lines(ctx, words, max) {
@@ -35,7 +35,7 @@ function groups(words) {
 const HOOKS = { white: ['#fff', '#111'], black: ['#111', '#fff'], yellow: ['#ffe600', '#111'], red: ['#e11d48', '#fff'], outline: [null, '#fff'] }
 
 // Caption styles. A line can override any of these; the override lives on its words (w.cap).
-export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50 }, reveal: { name: 'Word reveal', font: 'Inter', size: 72, y: 88 } }
+export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50 }, reveal: { name: 'Word reveal', font: 'Inter', size: 72, y: 88 }, spaced: { name: 'Spaced type', font: 'Inter', size: 80, y: 58 } }
 const capStyle = (s, g) => ({ ...s, ...g[0].cap })
 const lineAt = (caps, t) => caps.findIndex((g, n) => t >= g[0].start && t < Math.min(g[g.length - 1].end + 0.3, caps[n + 1]?.[0].start ?? Infinity))
 // "Word reveal": the line builds up as it is spoken. A new word comes in faded and small for
@@ -82,25 +82,52 @@ function bigWord(ctx, t, c, g) {
   ctx.font = font(c.font, size)
   return { word, size, width: ctx.measureText(word).width }
 }
-let FX, SOFT
-// Letters show a softened copy of the video, inverted and lifted towards white. The preview does it here;
-// for the export the letters go in a mask under the picture (y + H) and ffmpeg does the same sum.
+let FX
+// Letters show the video behind them in inverted colours with extra contrast, with a soft shadow
+// around them for bright footage. The preview does it here; for the export the letters go in a
+// mask under the picture (y + H) and ffmpeg does the same sum (worker/index.js).
 function invertWord(ctx, t, c, g, video) {
   const x = (W * c.x) / 100, y = (H * c.y) / 100
-  const { word } = bigWord(ctx, t, c, g)
-  const paint = (target, dy) => { target.font = ctx.font; target.textAlign = 'center'; target.textBaseline = 'middle'; target.fillText(word, x, y + dy) }
-  if (!video) { ctx.fillStyle = '#fff'; paint(ctx, H); ctx.textAlign = 'left'; return }
+  const b = bigWord(ctx, t, c, g)
   FX = FX || Object.assign(document.createElement('canvas'), { width: W, height: H })
-  // A soft copy of the frame goes inside the letters, so video blocks and grain do not show.
-  SOFT = SOFT || Object.assign(document.createElement('canvas'), { width: W / 4, height: H / 4 })
-  const soft = SOFT.getContext('2d')
-  soft.filter = 'blur(3px)'; soft.drawImage(video, 0, 0, W / 4, H / 4)
   const f = FX.getContext('2d')
-  f.imageSmoothingQuality = 'high'
-  f.globalCompositeOperation = 'source-over'; f.globalAlpha = 1; f.fillStyle = '#fff'; f.fillRect(0, 0, W, H)
-  f.globalCompositeOperation = 'difference'; f.globalAlpha = 0.45; f.drawImage(SOFT, 0, 0, W, H)
-  f.globalCompositeOperation = 'destination-in'; f.globalAlpha = 1; paint(f, 0)
+  const paint = (target, dy = 0) => { target.font = ctx.font; target.textAlign = 'center'; target.textBaseline = 'middle'; target.fillText(b.word, x, y + dy) }
+  const reset = () => { f.globalCompositeOperation = 'source-over'; f.filter = 'none'; f.shadowBlur = 0; f.fillStyle = '#000'; f.clearRect(0, 0, W, H) }
+  reset()
+  f.shadowColor = 'rgba(0,0,0,.6)'; f.shadowBlur = 28; paint(f); f.shadowBlur = 0
+  f.globalCompositeOperation = 'destination-out'; paint(f)
   ctx.drawImage(FX, 0, 0)
+  if (!video) { ctx.fillStyle = '#fff'; paint(ctx, H); ctx.textAlign = 'left'; return }
+  if (!video.videoWidth) return
+  reset()
+  const bx = x - b.width / 2 - 20, by = y - b.size, bw = b.width + 40, bh = b.size * 2, k = video.videoWidth / W
+  f.filter = 'invert(1) contrast(1.35) brightness(1.15)'
+  f.drawImage(video, bx * k, by * k, bw * k, bh * k, bx, by, bw, bh)
+  f.filter = 'none'; f.globalCompositeOperation = 'destination-in'; paint(f)
+  ctx.drawImage(FX, 0, 0)
+}
+
+// "Spaced type": one thin, lowercase, widely spaced word that types in and moves about.
+const TYPE = [0.05, 0.1]
+function spacedWord(ctx, t, c, g) {
+  const word = [...g].reverse().find((w) => t >= w.start) || g[0]
+  const letters = [...word.word.toLowerCase()]
+  const face = (size) => (c.font === 'Inter' ? `300 ${size}px "Inter"` : font(c.font, size))
+  const measure = (size) => { ctx.font = face(size); const each = letters.map((l) => ctx.measureText(l).width); return { each, width: each.reduce((a, v) => a + v, 0) + size * 0.55 * (letters.length - 1) } }
+  let size = c.size, m = measure(size)
+  if (m.width > W - 80) { size = (size * (W - 80)) / m.width; m = measure(size) }
+  const shift = [0, 0.18, -0.18][word.n % 3] * W
+  let x = clamp((W * c.x) / 100 + shift - m.width / 2, 40, W - 40 - m.width)
+  const step = TYPE.filter((d) => t >= word.start + d).length
+  const shown = step === TYPE.length ? letters.length : Math.ceil((letters.length * (step + 1)) / 3)
+  ctx.save()
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(0,0,0,.7)'; ctx.shadowBlur = 14
+  letters.slice(0, shown).forEach((l, i) => {
+    ctx.globalAlpha = step < TYPE.length && i === shown - 1 ? 0.4 : 1
+    ctx.fillText(l, x, (H * c.y) / 100)
+    x += m.each[i] + size * 0.55
+  })
+  ctx.restore()
 }
 
 function draw(ctx, t, s, caps, imgs, video) {
@@ -145,6 +172,7 @@ function draw(ctx, t, s, caps, imgs, video) {
   const c = capStyle(s, caps[i])
   if (c.preset === 'invert') invertWord(ctx, t, c, caps[i], video)
   else if (c.preset === 'reveal') revealLine(ctx, t, c, caps[i])
+  else if (c.preset === 'spaced') spacedWord(ctx, t, c, caps[i])
   else text(caps[i], c.size, H * c.y / 100, (w) => (t >= w.start && t < w.end ? c.colour : '#fff'), undefined, '#000', c.font, (W * c.x) / 100)
 }
 
@@ -178,10 +206,11 @@ export async function renderStart(jobId, clip, s, words, say) {
     await document.fonts.load(font(face, 70))
     if (!document.fonts.check(font(face, 70))) throw new Error('A font did not load. Try again.')
   }
+  await document.fonts.load('300 70px "Inter"')
   const invert = s.subs && caps.some((g) => capStyle(s, g).preset === 'invert')
   await Promise.all(s.items.filter((it) => it.asset).map((it) => loadImage(it.asset)))
   const length = s.end - s.start
-  const marks = [...new Set([0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end, ...(capStyle(s, g).preset === 'reveal' ? [w.start + POP] : [])]), g[g.length - 1].end + 0.3])]
+  const marks = [...new Set([0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end, ...({ reveal: [POP], spaced: TYPE }[capStyle(s, g).preset] || []).map((d) => w.start + d)]), g[g.length - 1].end + 0.3])]
     .filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
   const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
   const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert })
