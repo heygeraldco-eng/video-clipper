@@ -1,10 +1,17 @@
-"""Trailer jobs: the whole video becomes one vertical clip, full picture over a blurred copy."""
+"""Trailer jobs: the whole video becomes one vertical clip, framed shot by shot."""
 import json
+import os
 import subprocess
 import sys
+import tempfile
 
+# Height of the picture in wide shots, as a share of the screen. Higher is bigger but
+# cuts more off the sides. Must be set before the framing code is loaded.
+os.environ.setdefault("GENERAL_CONTENT_HEIGHT_RATIO", "0.36")
+
+import split_layout
 from content_types import black_bars
-from main import transcribe_video
+from main import render_clip, transcribe_video
 
 source, out = sys.argv[1], "output"
 duration = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -14,14 +21,18 @@ if duration > 300:
 subprocess.run(["mkdir", "-p", out], check=True)
 
 
+# Frame it shot by shot, like the other clips: one face -> full 9:16 that follows it,
+# anything else -> the picture over a blurred copy.
+picture = source
 crop = black_bars(source)
-subprocess.run([
-    "ffmpeg", "-y", "-v", "error", "-i", source, "-filter_complex",
-    f"[0:v]{crop + ',' if crop else ''}split[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=30[bg];"
-    "[b]scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2[fg];"
-    "[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1[v]",
-    "-map", "[v]", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-    "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", f"{out}/trailer_clip_1.mp4"], check=True)
+if crop:   # cut the film's own black bars first, so a full-height crop has no black in it
+    picture = os.path.join(tempfile.gettempdir(), "trailer_nobars.mp4")
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", source, "-vf", crop, "-c:v", "libx264",
+                    "-preset", "veryfast", "-crf", "16", "-c:a", "copy", picture], check=True)
+# Two people side by side stay side by side; never stack them.
+split_layout.detect_split_scenes = lambda *args, **kwargs: {}
+if not render_clip(picture, f"{out}/trailer_clip_1.mp4", "vertical"):
+    sys.exit("The trailer could not be framed.")
 try:
     transcript = transcribe_video(source)
 except Exception as e:  # a trailer may have no speech: the clip is still made
