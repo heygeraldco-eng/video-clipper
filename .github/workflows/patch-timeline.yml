@@ -11,7 +11,7 @@ jobs:
         run: |
           cat > dashboard/src/clipper/Timeline.jsx <<'TL'
           import { useEffect, useState } from 'react'
-          import { Copy, Magnet, Plus, Redo2, SquareSplitHorizontal, Trash2, Undo2, ArrowUp, ArrowDown, ZoomIn, ZoomOut } from 'lucide-react'
+          import { Copy, Magnet, Plus, Redo2, Scissors, Trash2, Undo2, ArrowUp, ArrowDown, ZoomIn, ZoomOut } from 'lucide-react'
 
           const LABEL = 96
           const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
@@ -159,7 +159,7 @@ jobs:
                 <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[#222428] px-2 py-1">
                   {btn('Undo', Undo2, () => p.step(-1))}
                   {btn('Redo', Redo2, () => p.step(1))}
-                  {btn('Split at playhead (S)', SquareSplitHorizontal, split)}
+                  {btn('Split at playhead (S)', Scissors, split)}
                   {btn('Duplicate (Ctrl+D)', Copy, duplicate, !obj && !line)}
                   {btn('Move layer up', ArrowUp, () => shift(1), !obj && !line)}
                   {btn('Move layer down', ArrowDown, () => shift(-1), !obj && !line)}
