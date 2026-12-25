@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Loader2, Music, Plus, Trash2 } from 'lucide-react'
+import { Music, Plus, Trash2 } from 'lucide-react'
 import { api, upload } from './api'
 
 // Images are saved as PNG (longest side 1080). Sounds are saved as they are.
@@ -19,10 +19,11 @@ async function addFile(file) {
   return { kind: 'image', id }
 }
 
+const seen = {}
 function Thumb({ id }) {
-  const [src, setSrc] = useState('')
-  useEffect(() => { api(`/assets/${id}`).then((d) => setSrc(d.data), () => {}) }, [id])
-  return src ? <img src={src} alt="" className="h-20 w-full object-contain" /> : <div className="h-20" />
+  const [src, setSrc] = useState(seen[id] || '')
+  useEffect(() => { if (!seen[id]) api(`/assets/${id}`).then((d) => { seen[id] = d.data; setSrc(d.data) }, () => {}) }, [id])
+  return src ? <img src={src} alt="" className="h-20 w-full object-contain" /> : <div className="h-20 animate-pulse rounded-md bg-white/5" />
 }
 
 // The whole library on the dashboard, or one kind with onPick inside the editor.
@@ -60,7 +61,8 @@ export default function Library({ kind, onPick }) {
           accept={kind === 'audio' ? 'audio/*' : kind === 'image' ? 'image/png,image/jpeg,image/webp' : 'image/png,image/jpeg,image/webp,audio/*'} />
       </label>
       {status && <p className="text-xs text-muted">{status}</p>}
-      {!items && !status && <Loader2 size={16} className="animate-spin text-muted" />}
+      {!items && !status && <div aria-label="loading" className="grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-2">{[0, 1, 2, 3, 4, 5].map((n) => <div key={n} className="h-36 animate-pulse rounded-lg bg-[#1f2125]" />)}</div>}
+      {items && !items.some((a) => !kind || a.kind === kind) && <p className="text-xs text-muted">Nothing here yet. Upload a file to start.</p>}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-2">
         {items?.filter((a) => !kind || a.kind === kind).map((a) => (
           <div key={a.id} className="min-w-0 space-y-1.5 rounded-lg border border-[#2a2d32] bg-[#1f2125] p-1.5">

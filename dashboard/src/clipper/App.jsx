@@ -1,12 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, Copy, Download, Link2, Loader2, Play, Trash2, Upload } from 'lucide-react'
-import Modal from '../components/ui/Modal'
-import SegmentedControl from '../components/ui/SegmentedControl'
+import { Check, Clapperboard, Copy, Download, FileText, Film, Home, Image as ImageIcon, Link2, Loader2, Pencil, Play, Scissors, Trash2, Upload, X } from 'lucide-react'
 import { api, upload, LoggedOut } from './api'
 import Library from './Library'
 import Editor, { defaultsFor, renderStart, renderWait } from './Editor'
 
 const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+
+// Same surfaces as the editor.
+const CARD = 'rounded-xl border border-[#222428] bg-[#17181b]'
+const FIELD = 'w-full min-w-0 rounded-lg border border-[#2a2d32] bg-[#1f2125] px-3 py-2 text-sm text-ink outline-none focus:border-brass'
+const BTN = 'inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#1f2125] px-3 py-1.5 text-xs text-ink2 hover:bg-white/10 disabled:opacity-40'
+const MAIN = 'inline-flex items-center justify-center gap-1.5 rounded-lg bg-brass px-4 py-2 text-sm font-semibold text-brassink disabled:opacity-50'
+const BIN = 'rounded-lg p-2 text-muted hover:bg-danger/15 hover:text-danger'
+const Head = ({ icon: Icon, title, children }) => (
+  <div className="flex items-center gap-2 border-b border-[#222428] px-4 py-3">
+    <Icon size={16} className="text-muted" /><h2 className="grow text-sm font-semibold text-ink">{title}</h2>{children}
+  </div>
+)
 
 function Login({ onDone }) {
   const [password, setPassword] = useState('')
@@ -16,12 +26,12 @@ function Login({ onDone }) {
     try { await api('/login', 'POST', { password }); onDone() } catch (err) { setError(err.message) }
   }
   return (
-    <form onSubmit={submit} className="card max-w-sm mx-auto mt-24 p-6 space-y-4">
-      <h1 className="font-display lowercase text-2xl text-ink">video clipper</h1>
-      <input type="password" className="input-field" placeholder="password" value={password}
+    <form onSubmit={submit} className={`${CARD} mx-auto mt-24 max-w-sm space-y-4 p-6`}>
+      <h1 className="text-lg font-semibold text-ink">Video Clipper</h1>
+      <input type="password" className={FIELD} placeholder="Password" value={password}
         onChange={(e) => setPassword(e.target.value)} autoFocus />
       {error && <p className="text-sm text-danger">{error}</p>}
-      <button className="btn-primary w-full" disabled={!password}>Log in</button>
+      <button className={`${MAIN} w-full`} disabled={!password}>Log in</button>
     </form>
   )
 }
@@ -50,31 +60,44 @@ function NewJob({ onStarted, onError }) {
     } catch (err) { onError(err) } finally { setBusy('') }
   }
   return (
-    <form onSubmit={submit} className="card p-4 sm:p-6 space-y-4">
-      <p className="eyebrow">New job</p>
-      <SegmentedControl value={mode} onChange={setMode} columns={2} options={[
-        { value: 'url', label: 'video link', icon: <Link2 size={16} /> },
-        { value: 'file', label: 'upload file', icon: <Upload size={16} /> },
-      ]} />
-      {mode === 'url' ? (
-        <input type="url" className="input-field" placeholder="YouTube, Twitch, Kick or direct .mp4 link"
-          value={url} onChange={(e) => setUrl(e.target.value)} />
-      ) : (
-        <input type="file" accept="video/mp4,video/quicktime" className="input-field"
-          onChange={(e) => setFile(e.target.files?.[0] || null)} />
-      )}
-      <label className="block space-y-1 text-sm text-ink2">type of video
-        <select className="input-field" value={type} onChange={(e) => setType(e.target.value)}>
-          <option value="podcast">Podcast</option>
-          <option value="movie">Movie</option>
-          <option value="tv">TV show</option>
-          <option value="trailer">Trailer (whole video, one clip)</option>
-        </select>
-      </label>
-      <button className="btn-primary w-full" disabled={!!busy || (mode === 'url' ? !url : !file)}>
-        {busy ? <><Loader2 size={16} className="animate-spin" /> {busy}</> : type === 'trailer' ? 'Generate clip' : 'Get transcript'}
-      </button>
+    <form onSubmit={submit} className={CARD}>
+      <Head icon={Scissors} title="New job" />
+      <div className="space-y-3 p-4">
+        <div className="grid grid-cols-2 gap-1 rounded-lg bg-black/30 p-1">
+          {[['url', 'Video link', Link2], ['file', 'Upload file', Upload]].map(([v, label, Icon]) => (
+            <button key={v} type="button" onClick={() => setMode(v)} className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs ${mode === v ? 'bg-[#24262b] text-ink' : 'text-muted'}`}><Icon size={14} />{label}</button>
+          ))}
+        </div>
+        {mode === 'url' ? (
+          <input type="url" className={FIELD} placeholder="YouTube, Twitch, Kick or .mp4 link" value={url} onChange={(e) => setUrl(e.target.value)} />
+        ) : (
+          <input type="file" accept="video/mp4,video/quicktime" className={FIELD} onChange={(e) => setFile(e.target.files?.[0] || null)} />
+        )}
+        <label className="block space-y-1 text-xs text-muted">Type of video
+          <select className={FIELD} value={type} onChange={(e) => setType(e.target.value)}>
+            <option value="podcast">Podcast</option>
+            <option value="movie">Movie</option>
+            <option value="tv">TV show</option>
+            <option value="trailer">Trailer (whole video, one clip)</option>
+          </select>
+        </label>
+        <button className={`${MAIN} w-full`} disabled={!!busy || (mode === 'url' ? !url : !file)}>
+          {busy ? <><Loader2 size={16} className="animate-spin" /> {busy}</> : type === 'trailer' ? 'Generate clip' : 'Get transcript'}
+        </button>
+      </div>
     </form>
+  )
+}
+
+// Progress bar. Without a step count (a queued download) it just pulses.
+function Loading({ value, label }) {
+  return (
+    <div className="space-y-1.5">
+      <div role="progressbar" aria-label={label} aria-valuenow={value} className="h-1.5 overflow-hidden rounded-full bg-black/40">
+        <div className={`h-full rounded-full bg-brass transition-all duration-700 ${value === undefined ? 'w-1/3 animate-pulse' : ''}`} style={value === undefined ? undefined : { width: `${value}%` }} />
+      </div>
+      <p className="flex justify-between gap-2 text-xs text-muted"><span className="truncate">{label}</span>{value !== undefined && <span>{value}%</span>}</p>
+    </div>
   )
 }
 
@@ -86,25 +109,49 @@ function Running({ run }) {
     const timer = setInterval(load, 10000)
     return () => clearInterval(timer)
   }, [run])
-  return <span className="readout">{step ? `${step.done}/${step.total} · ${step.step}` : 'starting'}</span>
+  return <Loading value={step?.total ? Math.round((step.done / step.total) * 100) : undefined} label={step?.step || 'Starting'} />
 }
 
 // Plays only the picked cut; the file also holds the extra seconds around it.
-function Preview({ clip }) {
+function Preview({ clip, onClose, onEdit }) {
   const video = useRef(null)
   const [full, setFull] = useState(false)
+  useEffect(() => {
+    const key = (e) => e.key === 'Escape' && onClose()
+    addEventListener('keydown', key)
+    return () => removeEventListener('keydown', key)
+  }, [onClose])
   return (
-    <div className="space-y-3">
-      <video ref={video} src={clip.video} controls autoPlay playsInline className="w-full max-h-[60vh] bg-black rounded-input"
-        onLoadedMetadata={() => { video.current.currentTime = clip.in }}
-        onTimeUpdate={() => {
-          const v = video.current
-          if (!full && v.currentTime >= clip.out) { v.pause(); v.currentTime = clip.in }
-        }} />
-      <label className="flex items-center gap-2 text-xs text-muted">
-        <input type="checkbox" checked={full} onChange={(e) => setFull(e.target.checked)} />
-        play the extra seconds too
-      </label>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label={clip.title} onClick={(e) => e.stopPropagation()}
+        className={`${CARD} flex max-h-full w-full max-w-3xl flex-col overflow-y-auto md:flex-row`}>
+        <div className="flex shrink-0 justify-center bg-black p-2">
+          <video ref={video} src={clip.video} controls autoPlay playsInline className="aspect-[9/16] max-h-[55vh] max-w-full md:max-h-[80vh]"
+            onLoadedMetadata={() => { video.current.currentTime = clip.in }}
+            onTimeUpdate={() => {
+              const v = video.current
+              if (!full && v.currentTime >= clip.out) { v.pause(); v.currentTime = clip.in }
+            }} />
+        </div>
+        <div className="flex min-w-0 grow flex-col">
+          <Head icon={Film} title={`${Math.round(clip.duration)}s clip`}><button type="button" aria-label="close" onClick={onClose} className="rounded-lg p-1.5 text-muted hover:bg-white/10"><X size={16} /></button></Head>
+          <div className="grow space-y-4 p-4 text-sm">
+            <h3 className="font-semibold text-ink">{clip.title}</h3>
+            {clip.hooks?.[0] && <div><p className="text-xs text-muted">Hook</p><p className="text-ink2">{clip.hooks[0]}</p></div>}
+            {clip.description && <div><p className="text-xs text-muted">Caption</p><p className="text-ink2">{clip.description}</p></div>}
+            <label className="flex items-center gap-2 text-xs text-muted">
+              <input type="checkbox" className="accent-brass" checked={full} onChange={(e) => setFull(e.target.checked)} />Play the extra seconds too
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-2 border-t border-[#222428] p-3">
+            <button type="button" className={MAIN} onClick={onEdit}><Pencil size={14} />Edit</button>
+            <a className={BTN} href={clip.download}><Download size={14} />Download</a>
+            <CopyButton text={clip.title} label="Title" />
+            {clip.hooks?.[0] && <CopyButton text={clip.hooks[0]} label="Hook" />}
+            {clip.description && <CopyButton text={clip.description} label="Caption" />}
+          </div>
+        </div>
+      </div>
     </div>
   )
 }
@@ -112,7 +159,7 @@ function Preview({ clip }) {
 function CopyButton({ text, label }) {
   const [done, setDone] = useState(false)
   return (
-    <button type="button" className="btn-quiet" onClick={async () => {
+    <button type="button" className={BTN} onClick={async () => {
       await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500)
     }}>{done ? <Check size={14} /> : <Copy size={14} />} {label}</button>
   )
@@ -120,20 +167,17 @@ function CopyButton({ text, label }) {
 
 function ClipCard({ clip, onPlay, onEdit }) {
   return (
-    <article className="card overflow-hidden flex flex-col">
-      <button type="button" onClick={onPlay} className="relative aspect-[9/16] bg-black" aria-label={`play ${clip.title}`}>
-        <img src={clip.thumb} alt="" className="absolute inset-0 w-full h-full object-cover" />
-        <Play className="absolute inset-0 m-auto text-ink drop-shadow" size={32} />
-        <span className="absolute bottom-2 right-2 badge-float">{Math.round(clip.duration)}s</span>
+    <article className={`${CARD} flex flex-col overflow-hidden`}>
+      <button type="button" onClick={onPlay} className="group relative aspect-[9/16] bg-black" aria-label={`play ${clip.title}`}>
+        <img src={clip.thumb} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
+        <Play className="absolute inset-0 m-auto text-ink drop-shadow group-hover:text-brass" size={32} />
+        <span className="absolute bottom-2 right-2 rounded-md bg-black/70 px-1.5 py-0.5 text-xs text-ink">{Math.round(clip.duration)}s</span>
       </button>
-      <div className="p-3 space-y-3 grow flex flex-col">
-        <h3 className="text-sm text-ink leading-snug grow">{clip.title}</h3>
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn-quiet" onClick={onEdit}>edit</button>
-          <a className="btn-quiet" href={clip.download}><Download size={14} /> download</a>
-          <CopyButton text={clip.title} label="title" />
-          {clip.hooks?.[0] && <CopyButton text={clip.hooks[0]} label="hook" />}
-          {clip.description && <CopyButton text={clip.description} label="caption" />}
+      <div className="flex grow flex-col gap-2 p-2.5">
+        <h3 className="line-clamp-2 grow text-xs leading-snug text-ink">{clip.title}</h3>
+        <div className="flex gap-1.5">
+          <button type="button" className={`${BTN} grow`} onClick={onEdit}><Pencil size={13} />Edit</button>
+          <a className={BTN} href={clip.download} aria-label="download" title="Download"><Download size={14} /></a>
         </div>
       </div>
     </article>
@@ -152,17 +196,17 @@ function Transcript({ id, onCut, onGone, onError }) {
     try { const r = await api(`/transcripts/${id}`, 'POST', { times }); setTimes(''); setOpen(false); onCut(r.count) } catch (err) { onError(err) } finally { setBusy(false) }
   }
   return (
-    <div className="card p-3 space-y-2">
+    <div className="space-y-2 rounded-lg bg-[#1f2125]/60 p-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm text-ink2 grow">{kind} · {when(made)}</span>
-        <a className="btn-quiet" href={`/api/transcripts/${id}/file`}><Download size={14} /> transcript</a>
-        <button className="btn-quiet" onClick={() => setOpen(!open)}>paste times</button>
-        <button className="btn-danger" aria-label="delete transcript" onClick={() => window.confirm('Delete this transcript?') && api(`/transcripts/${id}`, 'DELETE').then(onGone, onError)}><Trash2 size={14} /></button>
+        <a className={BTN} href={`/api/transcripts/${id}/file`}><Download size={14} /> transcript</a>
+        <button className={BTN} onClick={() => setOpen(!open)}>paste times</button>
+        <button className={BIN} aria-label="delete transcript" onClick={() => window.confirm('Delete this transcript?') && api(`/transcripts/${id}`, 'DELETE').then(onGone, onError)}><Trash2 size={14} /></button>
       </div>
       {open && (
         <>
-          <textarea className="input-field w-full h-40 font-mono text-xs" placeholder="0:12:05 - 0:13:20 | title | hook | caption" value={times} onChange={(e) => setTimes(e.target.value)} />
-          <button className="btn-primary" disabled={busy || !times.trim()} onClick={cut}>cut these clips</button>
+          <textarea className={`${FIELD} h-40 font-mono !text-xs`} placeholder="0:12:05 - 0:13:20 | title | hook | caption" value={times} onChange={(e) => setTimes(e.target.value)} />
+          <button className={MAIN} disabled={busy || !times.trim()} onClick={cut}>cut these clips</button>
         </>
       )}
     </div>
@@ -195,18 +239,18 @@ function BatchExport({ jobId, clips }) {
     setRunning(false)
   }
   return (
-    <details className="card p-3 space-y-2">
+    <details className={`${CARD} space-y-2 p-3`}>
       <summary className="text-sm text-ink cursor-pointer">export several clips with a Look</summary>
       <div className="flex flex-wrap items-center gap-2 pt-2">
-        <select className="input-field !w-44" value={look} onChange={(e) => setLook(e.target.value)}><option value="">keep each clip's own style</option>{looks.map((l) => <option key={l.name}>{l.name}</option>)}</select>
-        <button className="btn-primary" disabled={running || !clips.some((c) => picked[c.id])} onClick={run}>export selected</button>
+        <select className={`${FIELD} !w-48`} value={look} onChange={(e) => setLook(e.target.value)}><option value="">keep each clip's own style</option>{looks.map((l) => <option key={l.name}>{l.name}</option>)}</select>
+        <button className={MAIN} disabled={running || !clips.some((c) => picked[c.id])} onClick={run}>export selected</button>
       </div>
       {clips.map((c) => (
         <label key={c.id} className="flex items-center gap-2 text-sm text-ink2">
           <input type="checkbox" checked={!!picked[c.id]} onChange={(e) => setPicked((p) => ({ ...p, [c.id]: e.target.checked }))} />
           <span className="truncate grow">{c.title || c.id}</span>
           <span className="text-xs text-muted">{rows[c.id]?.status}</span>
-          {rows[c.id]?.url && <a className="btn-quiet" href={rows[c.id].url}>download</a>}
+          {rows[c.id]?.url && <a className={BTN} href={rows[c.id].url}>download</a>}
         </label>
       ))}
       <p className="text-xs text-muted">Keep this page open until every clip says Ready. Clips you have edited keep their trim, hook text and words.</p>
@@ -262,15 +306,12 @@ export default function App() {
     api(`/jobs/${job}`).then((d) => setEditing({ jobId: job, clip: d.clips.find((c) => c.id === id) })).catch(report)
   }, [hash, loggedIn, report])
 
-  const [showLib, setShowLib] = useState(false)
-  const [demoClip, setDemoClip] = useState(null)
-  useEffect(() => { if (hash === '#edit/demo' && !demoClip) import('./demo').then((m) => setDemoClip(m.DEMO_CLIP)) }, [hash, demoClip])
+  const closePreview = useCallback(() => setPlaying(null), [])
 
-  if (hash === '#edit/demo') return demoClip ? <Editor demo jobId="demo" clip={demoClip} /> : <div className="p-6"><Loader2 className="animate-spin text-muted" /></div>
   if (!loggedIn) return <Login onDone={() => setLoggedIn(true)} />
   if (hash.startsWith('#edit/')) {
     if (editing?.clip) return <Editor key={editing.jobId + editing.clip.id} {...editing} />
-    return <div className="p-6 space-y-3"><a className="btn-quiet" href="#">back</a>{error ? <p className="text-danger text-sm">{error}</p> : <Loader2 className="animate-spin text-muted" />}</div>
+    return <div className="p-6 space-y-3"><a className={BTN} href="#">back</a>{error ? <p className="text-danger text-sm">{error}</p> : <Loader2 className="animate-spin text-muted" />}</div>
   }
 
   const show = async (job) => {
@@ -282,59 +323,81 @@ export default function App() {
     try { await api(`/jobs/${job.id}`, 'DELETE'); setOpen(null); refresh() } catch (err) { report(err) }
   }
 
+  const assets = hash === '#assets'
+  const NAV = [['#', 'Home', Home, !assets], ['#assets', 'Assets', ImageIcon, assets]]
+  const edit = (clip) => { setPlaying(null); window.location.hash = `edit/${open.id}/${clip.id}` }
+
   return (
-    <div className="max-w-5xl mx-auto p-4 sm:p-6 space-y-6">
-      <div className="flex items-center gap-3"><h1 className="font-display lowercase text-2xl text-ink grow">video clipper</h1><a className="btn-quiet" href="#edit/demo">preview editor design</a><button className="btn-quiet" onClick={() => setShowLib(!showLib)}>assets</button></div>
-      {showLib && <Library />}
-      <NewJob onError={report} onStarted={() => { setNotice('Job started. It appears below in a few seconds.'); setTimeout(refresh, 5000) }} />
-      {notice && <p className="text-sm text-ok">{notice}</p>}
-      {error && <p className="text-sm text-danger">{error}</p>}
-
-      {transcripts.length > 0 && (
-        <section className="space-y-2">
-          <p className="eyebrow">Transcripts</p>
-          {transcripts.map((id) => <Transcript key={id} id={id} onError={report} onGone={loadTranscripts}
-            onCut={(n) => { setNotice(`Cutting ${n} clips. The job appears below in a few seconds.`); setTimeout(refresh, 5000) }} />)}
-        </section>
-      )}
-
-      <section className="space-y-2">
-        <p className="eyebrow">Jobs</p>
-        {!jobs && !error && <Loader2 className="animate-spin text-muted" />}
-        {jobs?.length === 0 && <p className="text-sm text-muted">No jobs yet.</p>}
-        {jobs?.map((job) => (
-          <div key={job.run} className="card p-3 flex flex-wrap items-center gap-3">
-            <span className="text-sm text-ink2">{when(job.created)}</span>
-            <span className={job.state === 'done' ? 'badge-ok' : job.state === 'failed' ? 'badge-danger' : 'badge-warn'}>{job.state}</span>
-            {job.state === 'running' && <Running run={job.run} />}
-            {job.queue && <span className="text-xs text-muted">{job.error || 'YouTube, via your laptop'}</span>}
-            {job.queue && <button className="btn-danger" onClick={() => api(`/queue/${job.queue}`, 'DELETE').then(refresh, report)} aria-label="remove from queue"><Trash2 size={14} /></button>}
-            <span className="grow" />
-            {job.id && job.state === 'done' && <button className="btn-quiet" onClick={() => show(job)}>open clips</button>}
-            {job.id && job.state !== 'running' && (
-              <button className="btn-danger" onClick={() => remove(job)} aria-label="delete job"><Trash2 size={14} /></button>
-            )}
-          </div>
+    <div className="min-h-screen bg-[#0f1012] font-body text-ink md:pl-16">
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex justify-center gap-2 border-t border-[#222428] bg-[#17181b] p-1.5 md:inset-y-0 md:right-auto md:w-16 md:flex-col md:justify-start md:border-r md:border-t-0">
+        {NAV.map(([href, label, Icon, on]) => (
+          <a key={label} href={href} className={`flex w-14 flex-col items-center gap-1 rounded-lg py-2 text-[11px] ${on ? 'bg-brass/10 text-brass' : 'text-muted hover:text-ink'}`}><Icon size={18} strokeWidth={1.6} />{label}</a>
         ))}
-      </section>
-
-      {open && (
-        <section className="space-y-3">
-          <p className="eyebrow">Clips</p>
-          {!open.clips ? <Loader2 className="animate-spin text-muted" /> : (
-            <>
-            <BatchExport jobId={open.id} clips={open.clips} />
-            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
-              {open.clips.map((clip) => <ClipCard key={clip.id} clip={clip} onPlay={() => setPlaying(clip)} onEdit={() => { window.location.hash = `edit/${open.id}/${clip.id}` }} />)}
+      </nav>
+      <header className="border-b border-[#222428] bg-[#17181b] px-4 py-3 text-sm font-semibold">Video Clipper</header>
+      <div className="space-y-2 p-2 pb-24 md:pb-2">
+        {notice && <p className="rounded-lg bg-[#1f2125] px-3 py-2 text-sm text-ok">{notice}</p>}
+        {error && <p className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
+        {assets ? (
+          <section className={CARD}><Head icon={ImageIcon} title="Assets" /><div className="p-4"><Library /></div></section>
+        ) : (
+          <div className="grid items-start gap-2 lg:grid-cols-[340px_minmax(0,1fr)]">
+            <div className="min-w-0 space-y-2">
+              <NewJob onError={report} onStarted={() => { setNotice('Job started. It appears in Jobs in a few seconds.'); setTimeout(refresh, 5000) }} />
+              {transcripts.length > 0 && (
+                <section className={CARD}>
+                  <Head icon={FileText} title="Transcripts" />
+                  <div className="max-h-[28rem] space-y-2 overflow-y-auto p-2">
+                    {transcripts.map((id) => <Transcript key={id} id={id} onError={report} onGone={loadTranscripts}
+                      onCut={(n) => { setNotice(`Cutting ${n} clips. The job appears in Jobs in a few seconds.`); setTimeout(refresh, 5000) }} />)}
+                  </div>
+                </section>
+              )}
             </div>
-            </>
-          )}
-        </section>
-      )}
-
-      <Modal isOpen={!!playing} onClose={() => setPlaying(null)} title={playing?.title} size="md">
-        {playing && <Preview clip={playing} />}
-      </Modal>
+            <div className="min-w-0 space-y-2">
+              {open && (
+                <section className={CARD}>
+                  <Head icon={Film} title="Clips"><button type="button" aria-label="close clips" onClick={() => setOpen(null)} className="rounded-lg p-1.5 text-muted hover:bg-white/10"><X size={16} /></button></Head>
+                  <div className="space-y-2 p-2">
+                    {!open.clips ? <Loader2 className="m-4 animate-spin text-muted" /> : (
+                      <>
+                        <BatchExport jobId={open.id} clips={open.clips} />
+                        <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2">
+                          {open.clips.map((clip) => <ClipCard key={clip.id} clip={clip} onPlay={() => setPlaying(clip)} onEdit={() => edit(clip)} />)}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </section>
+              )}
+              <section className={CARD}>
+                <Head icon={Clapperboard} title="Jobs" />
+                <div className="grid gap-2 p-2 sm:grid-cols-2 2xl:grid-cols-3">
+                  {!jobs && !error && <Loader2 className="m-2 animate-spin text-muted" />}
+                  {jobs?.length === 0 && <p className="p-2 text-sm text-muted">No jobs yet. Add a video to start one.</p>}
+                  {jobs?.map((job) => (
+                    <div key={job.run} className={`flex min-w-0 flex-col gap-2 rounded-lg border bg-[#1f2125]/60 p-3 ${open?.id && open.id === job.id ? 'border-brass' : 'border-[#2a2d32]'}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-sm text-ink2">{when(job.created)}</span>
+                        <span className={`rounded-md px-2 py-0.5 text-xs ${job.state === 'done' ? 'bg-ok/15 text-ok' : job.state === 'failed' ? 'bg-danger/15 text-danger' : 'bg-warn/15 text-warn'}`}>{job.state}</span>
+                      </div>
+                      {job.state === 'running' && <Running run={job.run} />}
+                      {['waiting', 'downloading'].includes(job.state) && <Loading label={job.state === 'waiting' ? 'Waiting for your laptop' : 'Downloading on your laptop'} />}
+                      {job.queue && <p className="break-words text-xs text-muted">{job.error || 'YouTube, via your laptop'}</p>}
+                      <div className="mt-auto flex items-center justify-end gap-1">
+                        {job.id && job.state === 'done' && <button className={`${BTN} mr-auto`} onClick={() => show(job)}><Play size={13} />Open clips</button>}
+                        {job.queue && <button className={BIN} onClick={() => api(`/queue/${job.queue}`, 'DELETE').then(refresh, report)} aria-label="remove from queue"><Trash2 size={14} /></button>}
+                        {job.id && job.state !== 'running' && <button className={BIN} onClick={() => remove(job)} aria-label="delete job"><Trash2 size={14} /></button>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+      </div>
+      {playing && <Preview clip={playing} onClose={closePreview} onEdit={() => edit(playing)} />}
     </div>
   )
 }

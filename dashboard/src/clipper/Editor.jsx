@@ -160,8 +160,8 @@ const clamp = (v, a, b) => Math.round(Math.min(Math.max(v, a), b) * 10) / 10
 
 const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`
 
-export default function Editor({ jobId, clip, demo = false }) {
-  const call = demo ? async (p, m) => (p === '/looks' && !m ? { looks: [] } : p.startsWith('/edits') && !m ? { edit: null } : { ok: true }) : api
+export default function Editor({ jobId, clip }) {
+  const call = api
   const video = useRef(null)
   const canvas = useRef(null)
   const [s, setS] = useState(defaultsFor(clip))
@@ -358,7 +358,6 @@ export default function Editor({ jobId, clip, demo = false }) {
 
   const exportClip = async () => {
     setLink('')
-    if (demo) return setStatus('This is only a design preview. Open a real clip to export.')
     try {
       const id = await renderStart(jobId, clip, s, words, setStatus)
       setLink(await renderWait(jobId, clip, id)); setStatus('Ready')
@@ -454,11 +453,11 @@ export default function Editor({ jobId, clip, demo = false }) {
         <p className="text-xs text-muted">{length.toFixed(1)} s. Trim it on the timeline, or use the settings in the inspector.</p>
       </>)}
       {tool === 'media' && (<>
-        {demo ? <p className="text-xs text-muted">The library is off in the design preview.</p> : <Library kind="image" onPick={addImage} />}
+        <Library kind="image" onPick={addImage} />
         {itemList('image', (it, i) => `Image ${i + 1}`)}
       </>)}
       {tool === 'audio' && (<>
-        {!demo && <Library kind="audio" onPick={addAudio} />}
+        <Library kind="audio" onPick={addAudio} />
       </>)}
       {tool === 'text' && (<>
         {addLabel(<Plus size={16} />, 'Add text', <button type="button" className="hidden" onClick={() => addItem({ type: 'text', text: 'your text', style: 'white', size: 70 })} />)}
@@ -659,7 +658,7 @@ export default function Editor({ jobId, clip, demo = false }) {
     <div className="fixed inset-0 z-40 flex flex-col bg-[#0f1012] font-body text-ink">
       <header className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-2 border-b border-[#222428] bg-[#17181b] px-3 py-1.5 md:grid-cols-[1fr_auto_1fr]">
         <span className={`hidden truncate text-xs md:block ${saved === 'saved' ? 'text-muted' : 'text-warn'}`}>{saved}</span>
-        <span className="min-w-0 truncate text-sm font-medium md:max-w-md">{clip.title}{demo && <span className="ml-2 text-xs text-brass">Design preview</span>}</span>
+        <span className="min-w-0 truncate text-sm font-medium md:max-w-md">{clip.title}</span>
         <div className="flex items-center justify-end gap-1">
           <a href="#" aria-label="Back to clips" className="rounded-lg p-2 text-ink2 hover:bg-white/10 md:hidden"><Home size={17} /></a>
           {link ? (
