@@ -35,8 +35,31 @@ function groups(words) {
 const HOOKS = { white: ['#fff', '#111'], black: ['#111', '#fff'], yellow: ['#ffe600', '#111'], red: ['#e11d48', '#fff'], outline: [null, '#fff'] }
 
 // Caption styles. A line can override any of these; the override lives on its words (w.cap).
-export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50 }, reveal: { name: 'Word reveal', font: 'Inter', size: 72, y: 88 }, spaced: { name: 'Spaced type', font: 'Inter', size: 88, y: 58 }, boxes: { name: 'Red & yellow', font: 'Jost', size: 56, x: 5, y: 57 }, yellow: { name: 'Clean yellow', font: 'Montserrat', size: 50, colour: '#ffe62e', y: 67 }, glow: { name: 'Soft glow', font: 'Inter', size: 64, y: 64 } }
+export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70, ink: '#ffffff', colour: '#ffe600', glow: 0 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50, ink: '#ffffff', colour: '#ffffff', glow: 0 }, reveal: { name: 'Word reveal', font: 'Inter', size: 72, y: 88, ink: '#ffffff', colour: '#ffffff', glow: 0 }, spaced: { name: 'Spaced type', font: 'Inter', size: 88, y: 58, ink: '#ffffff', colour: '#ffffff', glow: 0 }, boxes: { name: 'Red & yellow', font: 'Jost', size: 56, y: 57, ink: '#ffffff', colour: '#e8402a', glow: 0, x: 5 }, yellow: { name: 'Clean yellow', font: 'Montserrat', size: 50, y: 67, ink: '#ffe62e', colour: '#ffffff', glow: 0 }, glow: { name: 'Soft glow', font: 'Inter', size: 64, y: 64, ink: '#ffffff', colour: '#f2a47f', glow: 1 }, glowpop: { name: 'Glow highlight', font: 'Montserrat', size: 72, y: 68, ink: '#ffffff', colour: '#ffe600', glow: 1 } }
 const capStyle = (s, g) => ({ ...s, ...g[0].cap })
+const inkOf = (c) => c.ink || '#fff'
+const hiOf = (c, old) => (c.ink ? c.colour : old)   // edits saved before this keep their look
+// Glow in the text's colour. At 0 the style keeps its own dark shadow.
+function halo(ctx, c, colour, dark = 0) {
+  ctx.shadowColor = c.glow ? colour : 'rgba(0,0,0,.7)'
+  ctx.shadowBlur = c.glow ? 32 * c.glow : dark
+}
+// Centred phrase, coloured word by word.
+function wordLine(ctx, c, g, colourOf) {
+  ctx.save()
+  ctx.font = font(c.font, c.size); ctx.textAlign = 'left'; ctx.textBaseline = 'middle'
+  const rows = lines(ctx, g, W - 140)
+  rows.forEach((row, r) => {
+    let x = (W * c.x) / 100 - ctx.measureText(row.map((w) => w.word).join(' ')).width / 2
+    const y = (H * c.y) / 100 + (r - (rows.length - 1) / 2) * c.size * 1.25
+    for (const w of row) {
+      ctx.fillStyle = colourOf(w); halo(ctx, c, ctx.fillStyle, 10)
+      ctx.fillText(w.word, x, y); if (c.glow) ctx.fillText(w.word, x, y)
+      x += ctx.measureText(w.word + ' ').width
+    }
+  })
+  ctx.restore()
+}
 const lineAt = (caps, t) => caps.findIndex((g, n) => t >= g[0].start && t < Math.min(g[g.length - 1].end + 0.3, caps[n + 1]?.[0].start ?? Infinity))
 // "Word reveal": the line builds up as it is spoken. A new word comes in faded and small for
 // a moment (POP seconds), then full. One key word per line is bold italic.
@@ -65,7 +88,7 @@ function revealLine(ctx, t, c, g) {
         ctx.save()
         ctx.translate(x + width / 2, y); ctx.scale(fresh ? 0.75 : 1, fresh ? 0.75 : 1)
         ctx.globalAlpha = fresh ? 0.45 : 1
-        ctx.font = face(w); ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = 12
+        ctx.font = face(w); ctx.fillStyle = w.n === key ? hiOf(c, inkOf(c)) : inkOf(c); halo(ctx, c, ctx.fillStyle, 12)
         ctx.fillText(w.word, -width / 2, 0)
         ctx.restore()
       }
@@ -95,13 +118,13 @@ function boxLine(ctx, t, c, g) {
     const shown = row.filter((o) => t >= o.w.start)
     if (shown.length) {
       ctx.globalAlpha = shown.length === 1 && t < shown[0].w.start + POP ? 0.55 : 1
-      ctx.fillStyle = '#e8402a'
+      ctx.fillStyle = hiOf(c, '#e8402a')
       ctx.fillRect(left, y - size * 0.66, shown.reduce((a, o) => a + o.width, 0) + gap * (shown.length - 1) + pad * 2, size * 1.32)
     }
     let x = left + pad
     for (const { w, width } of row) {
       ctx.globalAlpha = t < w.start ? 0.3 : t < w.start + POP ? 0.55 : 1
-      ctx.fillStyle = '#fff'
+      ctx.fillStyle = inkOf(c); halo(ctx, c, ctx.fillStyle)
       if (shown.length) ctx.fillText(w.word.toUpperCase(), x, y)
       x += width + gap
     }
@@ -123,21 +146,6 @@ function boxLine(ctx, t, c, g) {
   ctx.restore()
 }
 
-// "Clean yellow": the whole phrase in one colour with a soft shadow. No animation.
-function plainLine(ctx, c, g) {
-  ctx.save()
-  ctx.font = font(c.font, c.size); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-  const rows = []
-  for (const w of g) {
-    const next = rows.length ? `${rows[rows.length - 1]} ${w.word}` : w.word
-    if (rows.length && ctx.measureText(next).width <= W - 120) rows[rows.length - 1] = next
-    else rows.push(w.word)
-  }
-  ctx.fillStyle = c.colour; ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 3
-  rows.forEach((row, r) => ctx.fillText(row, (W * c.x) / 100, (H * c.y) / 100 + (r - (rows.length - 1) / 2) * c.size * 1.25))
-  ctx.restore()
-}
-
 // "Soft glow": small glowing words that rise and fade in. Words picked as headline (cap.big)
 // show huge in orange at the top instead.
 const GLOW = [0.08, 0.16]
@@ -156,7 +164,8 @@ function glowLine(ctx, t, c, g) {
     used += (rows[rows.length - 1].length ? gap : 0) + width
     rows[rows.length - 1].push({ w, width })
   }
-  ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(255,255,255,.95)'; ctx.shadowBlur = 32
+  const amt = c.glow ?? 1
+  ctx.fillStyle = inkOf(c); ctx.shadowColor = inkOf(c); ctx.shadowBlur = 32 * amt
   rows.forEach((row, r) => {
     let x = (W * c.x) / 100 - (row.reduce((a, o) => a + o.width, 0) + gap * (row.length - 1)) / 2
     for (const { w, width } of row) {
@@ -176,7 +185,7 @@ function glowLine(ctx, t, c, g) {
     const paint = ctx.createLinearGradient(x, 0, x + width, 0)
     paint.addColorStop(0, '#b4532e'); paint.addColorStop(0.45, '#f2a47f'); paint.addColorStop(1, '#b4532e')
     const lift = fade(head[0])
-    ctx.fillStyle = paint; ctx.shadowColor = 'rgba(226,110,60,.55)'; ctx.shadowBlur = 40
+    ctx.fillStyle = hiOf(c, '') || paint; ctx.shadowColor = hiOf(c, '') || 'rgba(226,110,60,.55)'; ctx.shadowBlur = 40 * amt
     ctx.fillText(words, x, H * 0.1 + lift * size * 0.5)
   }
   ctx.restore()
@@ -184,9 +193,10 @@ function glowLine(ctx, t, c, g) {
 
 // The single big word on screen, shrunk if it would not fit.
 function bigWord(ctx, t, c, g) {
-  const word = ([...g].reverse().find((w) => t >= w.start) || g[0]).word.toUpperCase()
-  ctx.font = font(c.font, c.size)
-  const size = Math.min(c.size, (c.size * (W - 80)) / ctx.measureText(word).width)
+  const hit = [...g].reverse().find((w) => t >= w.start) || g[0]
+  const word = hit.word.toUpperCase(), base = hit.n === c.em ? c.size * 1.3 : c.size
+  ctx.font = font(c.font, base)
+  const size = Math.min(base, (base * (W - 80)) / ctx.measureText(word).width)
   ctx.font = font(c.font, size)
   return { word, size, width: ctx.measureText(word).width }
 }
@@ -229,7 +239,7 @@ function spacedWord(ctx, t, c, g) {
   const step = TYPE.filter((d) => t >= word.start + d).length
   const shown = step === TYPE.length ? letters.length : Math.ceil((letters.length * (step + 1)) / 3)
   ctx.save()
-  ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(0,0,0,.7)'; ctx.shadowBlur = 14
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillStyle = word.n === c.em ? hiOf(c, inkOf(c)) : inkOf(c); halo(ctx, c, ctx.fillStyle, 14)
   letters.slice(0, shown).forEach((l, i) => {
     ctx.globalAlpha = step < TYPE.length && i === shown - 1 ? 0.4 : 1
     ctx.fillText(l, x, (H * c.y) / 100)
@@ -282,9 +292,15 @@ function draw(ctx, t, s, caps, imgs, video) {
   else if (c.preset === 'reveal') revealLine(ctx, t, c, caps[i])
   else if (c.preset === 'spaced') spacedWord(ctx, t, c, caps[i])
   else if (c.preset === 'boxes') boxLine(ctx, t, c, caps[i])
-  else if (c.preset === 'yellow') plainLine(ctx, c, caps[i])
+  else if (c.preset === 'yellow') wordLine(ctx, c, caps[i], (w) => (w.n === c.em ? hiOf(c, '#fff') : c.ink || c.colour))
   else if (c.preset === 'glow') glowLine(ctx, t, c, caps[i])
-  else text(caps[i], c.size, H * c.y / 100, (w) => (t >= w.start && t < w.end ? c.colour : '#fff'), undefined, '#000', c.font, (W * c.x) / 100)
+  else if (c.preset === 'glowpop') wordLine(ctx, c, caps[i], (w) => (w.n === c.em || (t >= w.start && t < w.end) ? c.colour : inkOf(c)))
+  else {
+    ctx.save()
+    if (c.glow) halo(ctx, c, c.colour)
+    text(caps[i], c.size, H * c.y / 100, (w) => (w.n === c.em || (t >= w.start && t < w.end) ? c.colour : inkOf(c)), undefined, '#000', c.font, (W * c.x) / 100)
+    ctx.restore()
+  }
 }
 
 // Drag a bar to move it, or its edge handles to resize. Times are seconds in the master.
@@ -301,7 +317,7 @@ export function loadImage(id) {
 export const defaultsFor = (clip) => ({ start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0, hookStyle: 'white',
   items: [], audio: [], orig: 1, sync: 0, subs: true, preset: 'classic', x: 50, y: 70, size: 76, colour: '#ffe600', font: 'Montserrat' })
 // The parts of an edit that make up a Look (style and position only, never text or timing of your own content).
-export const LOOK_KEYS = ['preset', 'x', 'font', 'size', 'y', 'colour', 'subs', 'hookStyle', 'hookY', 'hookSize', 'hookSecs', 'hookStart']
+export const LOOK_KEYS = ['preset', 'x', 'font', 'size', 'y', 'colour', 'ink', 'glow', 'subs', 'hookStyle', 'hookY', 'hookSize', 'hookSecs', 'hookStart']
 export const pickLook = (s) => Object.fromEntries(LOOK_KEYS.map((k) => [k, s[k]]))
 const captionsOf = (s, words) => groups(words.map((w, n) => ({ ...w, n })).filter((w) => w.end > s.start && w.start < s.end && w.word.trim())
   .map((w) => ({ ...w, word: w.word.trim(), start: Math.max(0, w.start - s.start), end: Math.min(w.end, s.end) - s.start })))
@@ -586,7 +602,7 @@ export default function Editor({ jobId, clip }) {
       setWords((p) => p.map((w) => (w.cap ? { ...w, cap: Object.fromEntries(Object.entries(w.cap).filter(([k]) => !(k in change))) } : w)))
     }
   }
-  const pickPreset = (id) => setCap({ preset: id, font: PRESETS[id].font, size: PRESETS[id].size, y: PRESETS[id].y, x: PRESETS[id].x ?? 50, ...(PRESETS[id].colour && { colour: PRESETS[id].colour }) })
+  const pickPreset = (id) => setCap({ preset: id, font: PRESETS[id].font, size: PRESETS[id].size, y: PRESETS[id].y, x: PRESETS[id].x ?? 50, colour: PRESETS[id].colour, ink: PRESETS[id].ink, glow: PRESETS[id].glow })
 
   useEffect(() => {
     if (!document.getElementById('clip-fonts')) {
@@ -803,18 +819,17 @@ export default function Editor({ jobId, clip }) {
               className={`rounded-lg bg-black py-3 text-sm ${id === 'invert' ? 'uppercase text-sky-200' : 'text-ink'} ${cs.preset === id ? 'ring-1 ring-brass' : ''}`}>{p.name}</button>
           ))}
         </div>
-        {(cs.preset === 'reveal' || cs.preset === 'boxes') && oneLine && (<>
-          {cap('Key word')}
+        {cap(cs.preset === 'glow' ? 'Key words (big, at the top)' : 'Key word')}
+        {oneLine ? (
           <div className="flex flex-wrap gap-2">
-            {line.map((w) => <button key={w.n} type="button" onClick={() => setCap({ em: w.n })} className={`${chip} ${(cs.preset === 'boxes' ? boxKey : keyWord)(cs, line) === w.n ? 'ring-1 ring-brass' : ''}`}>{w.word}</button>)}
+            {line.map((w) => {
+              const glow = cs.preset === 'glow'
+              const on = glow ? !!cs.big?.includes(w.n) : (cs.preset === 'boxes' ? boxKey(cs, line) : cs.preset === 'reveal' ? keyWord(cs, line) : cs.em) === w.n
+              const change = glow ? { big: on ? cs.big.filter((n) => n !== w.n) : [...(cs.big || []), w.n] } : { em: on ? -1 : w.n }
+              return <button key={w.n} type="button" onClick={() => setCap(change)} className={`${chip} ${on ? 'ring-1 ring-brass' : ''}`}>{w.word}</button>
+            })}
           </div>
-        </>)}
-        {cs.preset === 'glow' && oneLine && (<>
-          {cap('Headline words (big, at the top)')}
-          <div className="flex flex-wrap gap-2">
-            {line.map((w) => { const on = cs.big?.includes(w.n); return <button key={w.n} type="button" onClick={() => setCap({ big: on ? cs.big.filter((n) => n !== w.n) : [...(cs.big || []), w.n] })} className={`${chip} ${on ? 'ring-1 ring-brass' : ''}`}>{w.word}</button> })}
-          </div>
-        </>)}
+        ) : <p className="text-xs text-muted">Choose This line and tap a caption to pick its key word.</p>}
         {cap('Font')}
         <div className="flex flex-wrap gap-2">
           {FONTS.map((f) => (
@@ -822,15 +837,25 @@ export default function Editor({ jobId, clip }) {
               className={`rounded-md bg-[#1f2125] px-3 py-1.5 text-sm text-ink ${cs.font === f ? 'ring-1 ring-brass' : ''}`}>{f}</button>
           ))}
         </div>
-        {(cs.preset === 'classic' || cs.preset === 'yellow') && (<>
-          {cap(cs.preset === 'yellow' ? 'Text colour' : 'Highlight colour')}
-          <div className="flex flex-wrap items-center gap-2">
-            {['#ffe600', '#ffffff', '#22d3ee', '#4ade80', '#f472b6', '#fb923c'].map((c) => (
-              <button key={c} type="button" aria-label={c} onClick={() => setCap({ colour: c })}
-                className={`h-7 w-7 rounded-full border-2 ${cs.colour === c ? 'border-white' : 'border-transparent'}`} style={{ background: c }} />
-            ))}
-            <input type="color" value={cs.colour} onChange={(ev) => setCap({ colour: ev.target.value })} aria-label="custom colour" className="h-7 w-7 rounded bg-transparent" />
-          </div>
+        {cs.preset === 'invert' ? <p className="text-xs text-muted">Big invert takes its colour from the video, so it has no colour or glow.</p> : (<>
+          {[['Text colour', 'ink'], ['Highlight colour', 'colour']].map(([name, k]) => {
+            const now = k === 'ink' ? cs.ink || (cs.preset === 'yellow' ? cs.colour : '#ffffff') : cs.ink ? cs.colour : PRESETS[cs.preset].colour
+            const put = (v) => setCap({ ink: cs.ink || PRESETS[cs.preset].ink, colour: cs.ink ? cs.colour : PRESETS[cs.preset].colour, [k]: v })
+            return (
+              <div key={k} className="space-y-2">
+                {cap(name)}
+                <div className="flex flex-wrap items-center gap-2">
+                  {['#ffffff', '#ffe600', '#22d3ee', '#4ade80', '#f472b6', '#fb923c', '#e8402a'].map((v) => (
+                    <button key={v} type="button" aria-label={v} onClick={() => put(v)} className={`h-7 w-7 rounded-full border-2 ${now === v ? 'border-brass' : 'border-white/10'}`} style={{ background: v }} />
+                  ))}
+                  <input type="color" value={now} onChange={(ev) => put(ev.target.value)} aria-label={`custom ${name}`} className="h-7 w-7 rounded bg-transparent" />
+                </div>
+              </div>
+            )
+          })}
+          <label className="block text-xs text-ink2">Glow<span className="float-right text-muted">{Math.round((cs.glow ?? (cs.preset === 'glow' ? 1 : 0)) * 100)}%</span>
+            <input type="range" className="w-full accent-brass" min={0} max={2} step={0.1} value={cs.glow ?? (cs.preset === 'glow' ? 1 : 0)} onChange={(ev) => setCap({ glow: Number(ev.target.value) })} />
+          </label>
         </>)}
         {[['Size', 'size', 28, 320], ['Left to right', 'x', 0, 100], ['Top to bottom', 'y', 0, 100]].map(([name, k, min, max]) => (
           <label key={k} className="block text-xs text-ink2">{name}<span className="float-right text-muted">{Math.round(cs[k])}</span>
