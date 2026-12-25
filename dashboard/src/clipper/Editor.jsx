@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Download, Image as ImageIcon, Layers, Music, Pause, Play, Plus, Redo2, Scissors, Sparkles, Subtitles, Trash2, Type, Undo2, Zap } from 'lucide-react'
+import { Download, Home, Image as ImageIcon, Layers, Maximize, Music, Pause, Play, Plus, Redo2, Scissors, SkipBack, SkipForward, Sparkles, Subtitles, Trash2, Type, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut, ArrowLeftToLine, ArrowRightToLine, Zap } from 'lucide-react'
 import { api, upload } from './api'
 import Library from './Library'
 
@@ -380,9 +380,9 @@ export default function Editor({ jobId, clip, demo = false }) {
   const [sheet, setSheet] = useState(false)   // phone: tool panel replaces the timeline while open
   const [playing, setPlaying] = useState(false)
   const busy = /^(Preparing|Uploading|Rendering)/.test(status)
-  const field = 'w-full rounded-md border border-white/10 bg-paper3 px-2 py-1.5 text-sm text-ink outline-none focus:border-brass'
-  const chip = 'inline-flex items-center justify-center gap-1.5 rounded-md bg-paper3 px-3 py-1.5 text-xs text-ink2 hover:bg-white/10 disabled:opacity-40'
-  const cap = (t) => <p className="pt-1 text-[11px] font-medium uppercase tracking-wide text-muted">{t}</p>
+  const field = 'w-full rounded-lg border border-[#2a2d32] bg-[#1f2125] px-2 py-1.5 text-sm text-ink outline-none focus:border-brass'
+  const chip = 'inline-flex items-center justify-center gap-1.5 rounded-md bg-[#1f2125] px-3 py-1.5 text-xs text-ink2 hover:bg-white/10 disabled:opacity-40'
+  const cap = (t) => <p className="pt-2 text-xs font-semibold text-ink">{t}</p>
   const TOOLS = [['clip', 'Clip', Scissors], ['media', 'Media', ImageIcon], ['audio', 'Audio', Music], ['text', 'Text', Type], ['subs', 'Captions', Subtitles], ['hook', 'Hook', Zap], ['looks', 'Looks', Sparkles]]
   const pick = (id) => { setTool(id); setSheet(true) }
   const select = (id, itemId) => () => { setTool(id); if (itemId) setPicked(itemId) }
@@ -403,7 +403,7 @@ export default function Editor({ jobId, clip, demo = false }) {
 
   const slider = (name, k, min, max, step = 1) => (
     <label className="block text-xs text-ink2">{name}<span className="float-right text-muted">{Number(s[k]).toFixed(step < 1 ? 1 : 0)}</span>
-      <input type="range" className="w-full accent-orange-400" min={min} max={max} step={step} value={s[k]} onChange={set(k)} />
+      <input type="range" className="w-full accent-brass" min={min} max={max} step={step} value={s[k]} onChange={set(k)} />
     </label>
   )
   const swatches = (value, onPick) => (
@@ -422,20 +422,20 @@ export default function Editor({ jobId, clip, demo = false }) {
   )
   const itemList = (type, nameOf) => s.items.filter((it) => it.type === type).map((it, i) => (
     <button key={it.id} type="button" onClick={() => setPicked(it.id)}
-      className={`flex w-full items-center gap-2 rounded-md bg-paper3 px-2 py-1.5 text-left text-sm text-ink2 ${picked === it.id ? 'ring-1 ring-brass' : ''}`}>
+      className={`flex w-full items-center gap-2 rounded-md bg-[#1f2125] px-2 py-1.5 text-left text-sm text-ink2 ${picked === it.id ? 'ring-1 ring-brass' : ''}`}>
       {type === 'image' && IMGS[it.asset]?.src ? <img src={IMGS[it.asset].src} alt="" className="h-8 w-8 rounded object-contain bg-black/40" /> : null}
       <span className="truncate">{nameOf(it, i)}</span>
     </button>
   ))
   const itemPanel = (type) => item?.type === type && (
-    <div className="space-y-2 rounded-lg bg-paper3/60 p-3">
+    <div className="space-y-2 rounded-lg bg-[#1f2125]/60 p-3">
       {type === 'text' && (<>
         <input className={field} value={item.text} onChange={(ev) => editItem(item.id, { text: ev.target.value })} />
         {swatches(item.style, (k) => editItem(item.id, { style: k }))}
       </>)}
       {[['Size', 'size', type === 'text' ? 30 : 5, type === 'text' ? 200 : 100], ['Rotate', 'rot', -180, 180], ['Left to right', 'x', 0, 100], ['Top to bottom', 'y', 0, 100]].map(([name, k, min, max]) => (
         <label key={k} className="block text-xs text-ink2">{name}<span className="float-right text-muted">{Math.round(item[k])}</span>
-          <input type="range" className="w-full accent-orange-400" min={min} max={max} value={item[k]} onChange={(ev) => editItem(item.id, { [k]: Number(ev.target.value) })} />
+          <input type="range" className="w-full accent-brass" min={min} max={max} value={item[k]} onChange={(ev) => editItem(item.id, { [k]: Number(ev.target.value) })} />
         </label>
       ))}
       <div className="flex gap-2">
@@ -447,6 +447,57 @@ export default function Editor({ jobId, clip, demo = false }) {
   )
 
   const panel = (
+    <div className="space-y-3">
+      {tool === 'clip' && (<>
+        <img src={clip.thumb} alt="" className="mx-auto max-h-48 rounded-lg" />
+        <p className="text-sm text-ink">{clip.title}</p>
+        <p className="text-xs text-muted">{length.toFixed(1)} s. Trim it on the timeline, or use the settings in the inspector.</p>
+      </>)}
+      {tool === 'media' && (<>
+        {demo ? <p className="text-xs text-muted">The library is off in the design preview.</p> : <Library kind="image" onPick={addImage} />}
+        {itemList('image', (it, i) => `Image ${i + 1}`)}
+      </>)}
+      {tool === 'audio' && (<>
+        {!demo && <Library kind="audio" onPick={addAudio} />}
+      </>)}
+      {tool === 'text' && (<>
+        {addLabel(<Plus size={16} />, 'Add text', <button type="button" className="hidden" onClick={() => addItem({ type: 'text', text: 'your text', style: 'white', size: 70 })} />)}
+        {itemList('text', (it) => it.text)}
+      </>)}
+      {tool === 'subs' && (<>
+        {cap('Lines')}
+        <p className="text-xs text-muted">✂ starts a new line at that word. ⤒ joins a line to the one above. Drag the green bars on the timeline to retime.</p>
+        {captions().map((g, i) => (
+          <div key={g[0].n} className="flex flex-wrap items-center gap-1 rounded-md bg-paper3/60 p-1.5">
+            <button type="button" className="rounded bg-black/30 px-1.5 py-1 text-[11px] text-muted" title="jump here" onClick={() => { video.current.currentTime = s.start + g[0].start + 0.01 }}>{g[0].start.toFixed(1)}s</button>
+            {i > 0 && <button type="button" className="px-1 text-muted" title="join with line above" onClick={() => editWord(g[0].n, { br: false })}>⤒</button>}
+            {g.map((w, k) => (
+              <span key={w.n} className="flex items-center">
+                {k > 0 && <button type="button" className="px-1 text-muted" title="split here" onClick={() => editWord(w.n, { br: true })}>✂</button>}
+                <input className={`${field} !w-24 !py-1`} value={words[w.n].word} onChange={(ev) => editWord(w.n, { word: ev.target.value })} />
+              </span>
+            ))}
+          </div>
+        ))}
+      </>)}
+      {tool === 'hook' && (<>
+        {s.hook.trim() ? (<>
+          <textarea className={field} rows={3} value={s.hook} onChange={set('hook')} />
+          <button type="button" className={`${chip} !text-danger`} onClick={() => setS((p) => ({ ...p, hook: '' }))}><Trash2 size={13} />Remove hook</button>
+        </>) : addLabel(<Plus size={16} />, 'Add a hook', <button type="button" className="hidden" onClick={() => setS((p) => ({ ...p, hook: clip.hooks?.[0] || 'your hook' }))} />)}
+      </>)}
+      {tool === 'looks' && (<>
+        {looks.length === 0 && <p className="text-xs text-muted">No Looks yet. A Look remembers caption and hook style, so you can apply it to any clip in one tap.</p>}
+        {looks.map((l) => (
+          <div key={l.name} className={`flex items-center gap-2 rounded-md bg-paper3 px-3 py-2 ${look === l.name ? 'ring-1 ring-brass' : ''}`}>
+            <button type="button" className="grow text-left text-sm text-ink" onClick={() => { setLook(l.name); setS((p) => ({ ...p, ...l.v })) }}>{l.name}</button>
+            <button type="button" className="text-muted hover:text-danger" aria-label="delete Look" onClick={() => { storeLooks(looks.filter((x) => x.name !== l.name)); if (look === l.name) setLook('') }}><Trash2 size={14} /></button>
+          </div>
+        ))}
+      </>)}
+    </div>
+  )
+  const inspector = (
     <div className="space-y-3">
       {tool === 'clip' && (<>
         <p className="text-sm text-ink">Clip length <b>{length.toFixed(1)} s</b></p>
@@ -461,12 +512,9 @@ export default function Editor({ jobId, clip, demo = false }) {
         <p className="text-xs text-muted">Applied when you export, not in this preview. If the mouth lags behind the voice, move it right; if the mouth is ahead, move it left. Try 100 first.</p>
       </>)}
       {tool === 'media' && (<>
-        {demo ? <p className="text-xs text-muted">The library is off in the design preview.</p> : <Library kind="image" onPick={addImage} />}
-        {itemList('image', (it, i) => `Image ${i + 1}`)}
-        {itemPanel('image')}
+        {itemPanel('image') || <div className="py-10 text-center"><p className="text-sm font-semibold text-ink">No selection</p><p className="mt-1 text-xs text-muted">Select an image to see its settings.</p></div>}
       </>)}
       {tool === 'audio' && (<>
-        {!demo && <Library kind="audio" onPick={addAudio} />}
         {slider('Original sound', 'orig', 0, 1, 0.1)}
         {s.audio.map((a) => (
           <div key={a.id} className="space-y-1 rounded-lg bg-paper3/60 p-3">
@@ -481,9 +529,7 @@ export default function Editor({ jobId, clip, demo = false }) {
         ))}
       </>)}
       {tool === 'text' && (<>
-        {addLabel(<Plus size={16} />, 'Add text', <button type="button" className="hidden" onClick={() => addItem({ type: 'text', text: 'your text', style: 'white', size: 70 })} />)}
-        {itemList('text', (it) => it.text)}
-        {itemPanel('text')}
+        {itemPanel('text') || <div className="py-10 text-center"><p className="text-sm font-semibold text-ink">No selection</p><p className="mt-1 text-xs text-muted">Select a text to see its settings.</p></div>}
       </>)}
       {tool === 'subs' && (<>
         <label className="flex items-center justify-between text-sm text-ink">Show captions
@@ -506,26 +552,8 @@ export default function Editor({ jobId, clip, demo = false }) {
         </div>
         {slider('Size', 'size', 50, 120)}
         {slider('Height on screen', 'y', 15, 85)}
-        {cap('Lines')}
-        <p className="text-xs text-muted">✂ starts a new line at that word. ⤒ joins a line to the one above. Drag the green bars on the timeline to retime.</p>
-        {captions().map((g, i) => (
-          <div key={g[0].n} className="flex flex-wrap items-center gap-1 rounded-md bg-paper3/60 p-1.5">
-            <button type="button" className="rounded bg-black/30 px-1.5 py-1 text-[11px] text-muted" title="jump here" onClick={() => { video.current.currentTime = s.start + g[0].start + 0.01 }}>{g[0].start.toFixed(1)}s</button>
-            {i > 0 && <button type="button" className="px-1 text-muted" title="join with line above" onClick={() => editWord(g[0].n, { br: false })}>⤒</button>}
-            {g.map((w, k) => (
-              <span key={w.n} className="flex items-center">
-                {k > 0 && <button type="button" className="px-1 text-muted" title="split here" onClick={() => editWord(w.n, { br: true })}>✂</button>}
-                <input className={`${field} !w-24 !py-1`} value={words[w.n].word} onChange={(ev) => editWord(w.n, { word: ev.target.value })} />
-              </span>
-            ))}
-          </div>
-        ))}
       </>)}
       {tool === 'hook' && (<>
-        {s.hook.trim() ? (<>
-          <textarea className={field} rows={3} value={s.hook} onChange={set('hook')} />
-          <button type="button" className={`${chip} !text-danger`} onClick={() => setS((p) => ({ ...p, hook: '' }))}><Trash2 size={13} />Remove hook</button>
-        </>) : addLabel(<Plus size={16} />, 'Add a hook', <button type="button" className="hidden" onClick={() => setS((p) => ({ ...p, hook: clip.hooks?.[0] || 'your hook' }))} />)}
         {cap('Style')}
         {swatches(s.hookStyle, (k) => setS((p) => ({ ...p, hookStyle: k })))}
         {slider('Height on screen', 'hookY', 8, 85)}
@@ -534,37 +562,62 @@ export default function Editor({ jobId, clip, demo = false }) {
       </>)}
       {tool === 'looks' && (<>
         <button type="button" className={`${chip} w-full`} onClick={saveLook}><Plus size={13} />Save current style as a Look</button>
-        {looks.length === 0 && <p className="text-xs text-muted">No Looks yet. A Look remembers caption and hook style, so you can apply it to any clip in one tap.</p>}
-        {looks.map((l) => (
-          <div key={l.name} className={`flex items-center gap-2 rounded-md bg-paper3 px-3 py-2 ${look === l.name ? 'ring-1 ring-brass' : ''}`}>
-            <button type="button" className="grow text-left text-sm text-ink" onClick={() => { setLook(l.name); setS((p) => ({ ...p, ...l.v })) }}>{l.name}</button>
-            <button type="button" className="text-muted hover:text-danger" aria-label="delete Look" onClick={() => { storeLooks(looks.filter((x) => x.name !== l.name)); if (look === l.name) setLook('') }}><Trash2 size={14} /></button>
-          </div>
-        ))}
       </>)}
     </div>
   )
 
+  const [muted, setMuted] = useState(false)   // preview only, never changes the export
+  const stage = useRef(null)
+  const seek = (t) => { if (video.current) video.current.currentTime = Math.min(Math.max(t, 0), total) }
+  const trimStart = () => setS((p) => ({ ...p, start: clamp(video.current.currentTime, 0, p.end - 3) }))
+  const trimEnd = () => setS((p) => ({ ...p, end: clamp(video.current.currentTime, p.start + 3, total) }))
+  const selItem = (tool === 'text' && item?.type === 'text') || (tool === 'media' && item?.type === 'image')
+  const selAudio = tool === 'audio' && s.audio.some((a) => a.id === picked)
+  const selHook = tool === 'hook' && s.hook.trim()
+  const remove = () => setS((p) => (selItem ? { ...p, items: p.items.filter((it) => it.id !== picked) }
+    : selAudio ? { ...p, audio: p.audio.filter((a) => a.id !== picked) }
+      : selHook ? { ...p, hook: '' } : p))
+  const TITLES = { clip: ['Clip', 'Your cut'], media: ['Media', 'Images on top of the video'], audio: ['Audio', 'Music and sound effects'], text: ['Text', 'Titles and labels'], subs: ['Captions', 'Edit the words and lines'], hook: ['Hook', 'The opening headline'], looks: ['Looks', 'Saved styles'] }
+  const card = 'min-h-0 overflow-hidden rounded-xl border border-[#222428] bg-[#17181b]'
+  const icon = (label, Icon, onClick, disabled) => (
+    <button type="button" aria-label={label} title={label} onClick={onClick} disabled={disabled}
+      className="shrink-0 rounded-lg p-2 text-ink2 hover:bg-white/10 disabled:opacity-30"><Icon size={17} /></button>
+  )
+  const divider = <span className="h-5 w-px shrink-0 bg-[#2a2d32]" />
+
   // ---------- timeline ----------
   const step_ = total / zoom > 60 ? 10 : total / zoom > 25 ? 5 : 2
-  const track = (icon, name, children, h = 'h-9') => (
-    <div className="flex items-center gap-2">
-      <span className="sticky left-0 z-20 flex w-14 shrink-0 items-center gap-1 bg-paper2 py-1 text-[10px] text-muted">{icon}{name}</span>
-      <div data-track className={`relative ${h} grow rounded-md bg-white/5`}
-        onPointerDown={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); video.current.currentTime = ((ev.clientX - r.left) / r.width) * total }}>{children}</div>
+  const track = (ic, name, children, h = 'h-11') => (
+    <div className="flex border-b border-[#222428]">
+      <span className={`sticky left-0 z-20 flex w-28 shrink-0 items-center gap-2 border-r border-[#222428] bg-[#17181b] px-3 text-xs text-muted ${h}`}>{ic}{name}</span>
+      <div data-track className={`relative grow ${h}`}
+        onPointerDown={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); seek(((ev.clientX - r.left) / r.width) * total) }}>
+        <div data-track className="absolute inset-x-0 inset-y-1">{children}</div>
+      </div>
     </div>
   )
   const timeline = (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-3 border-b border-white/10 px-3 py-1.5 text-xs text-muted">
-        <span>Timeline</span><span className="grow" /><span>Zoom</span>
-        <input type="range" className="w-28 accent-orange-400" min={1} max={8} step={0.5} value={zoom} onChange={(ev) => setZoom(Number(ev.target.value))} />
+      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[#222428] px-2 py-1">
+        {icon('Undo', Undo2, () => step(-1))}
+        {icon('Redo', Redo2, () => step(1))}
+        {divider}
+        {icon('Start the clip here', ArrowLeftToLine, trimStart)}
+        {icon('End the clip here', ArrowRightToLine, trimEnd)}
+        {icon('Delete selected', Trash2, remove, !(selItem || selAudio || selHook))}
+        {divider}
+        <button type="button" className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-ink2 hover:bg-white/10"
+          onClick={() => { pick('text'); addItem({ type: 'text', text: 'your text', style: 'white', size: 70 }) }}><Plus size={15} />Add text</button>
+        <span className="grow" />
+        {icon('Zoom out', ZoomOut, () => setZoom((z) => Math.max(1, z - 0.5)))}
+        <input type="range" aria-label="Zoom" className="w-24 shrink-0 accent-brass" min={1} max={8} step={0.5} value={zoom} onChange={(ev) => setZoom(Number(ev.target.value))} />
+        {icon('Zoom in', ZoomIn, () => setZoom((z) => Math.min(8, z + 0.5)))}
       </div>
-      <div className="min-h-0 grow select-none overflow-auto p-2">
-        <div className="relative space-y-1.5" style={{ width: `${zoom * 100}%` }}>
+      <div className="min-h-0 grow select-none overflow-auto">
+        <div className="relative min-h-full" style={{ width: `${zoom * 100}%` }}>
           {track(null, '', Array.from({ length: Math.floor(total / step_) + 1 }, (_, i) => i * step_).map((t) => (
-            <span key={t} className="absolute top-0 text-[10px] text-muted" style={{ left: `${(t / total) * 100}%` }}>|{t}s</span>
-          )), 'h-5')}
+            <span key={t} className="absolute inset-y-0 border-l border-[#33363c] pl-1 font-mono text-[10px] text-muted" style={{ left: `${(t / total) * 100}%` }}>{fmt(t)}</span>
+          )), 'h-7')}
           {s.items.map((it) => (
             <div key={it.id}>{track(it.type === 'text' ? <Type size={12} /> : <ImageIcon size={12} />, it.type === 'text' ? 'Text' : 'Image',
               <Bar from={it.from} to={it.to} total={total} label={it.type === 'text' ? it.text : 'Image'} color={it.type === 'text' ? 'bg-violet-600' : 'bg-pink-600'}
@@ -579,10 +632,10 @@ export default function Editor({ jobId, clip, demo = false }) {
           {track(<Scissors size={12} />, 'Clip', <Bar from={s.start} to={s.end} total={total} label="Clip" color="bg-sky-700" bg={clip.thumb}
             selected={tool === 'clip'} onSelect={select('clip')} onDrag={dragTrim} />)}
           {s.audio.map((a) => (
-            <div key={a.id}>{track(<Music size={12} />, 'Audio', <Bar from={a.from} to={a.to} total={total} label={a.name} color="bg-teal-700" selected={tool === 'audio'} onSelect={select('audio')} onDrag={dragAudio(a)} />)}</div>
+            <div key={a.id}>{track(<Music size={12} />, 'Audio', <Bar from={a.from} to={a.to} total={total} label={a.name} color="bg-teal-700" selected={tool === 'audio'} onSelect={select('audio', a.id)} onDrag={dragAudio(a)} />)}</div>
           ))}
-          <div className="pointer-events-none absolute inset-y-0 left-16 right-0">
-            <span ref={playhead} className="absolute inset-y-0 w-0.5 bg-white"><i className="absolute -left-1.5 -top-0.5 h-3 w-3.5 rounded-sm bg-white" /></span>
+          <div className="pointer-events-none absolute inset-y-0 left-28 right-0 z-10">
+            <span ref={playhead} className="absolute inset-y-0 w-0.5 bg-brass"><i className="absolute -left-[5px] top-0 border-x-[6px] border-t-8 border-x-transparent border-t-brass" /></span>
           </div>
         </div>
       </div>
@@ -591,56 +644,90 @@ export default function Editor({ jobId, clip, demo = false }) {
 
   const toolButton = (id, name, Icon, wide) => (
     <button key={id} type="button" onClick={() => pick(id)}
-      className={`flex shrink-0 flex-col items-center gap-1 rounded-lg py-2 text-[11px] ${wide ? 'w-16' : 'w-14'} ${tool === id && (wide || sheet) ? 'bg-paper3 text-brass' : 'text-muted hover:text-ink'}`}>
-      <Icon size={20} />{name}
+      className={`flex shrink-0 flex-col items-center gap-1.5 rounded-lg py-2.5 text-[11px] ${wide ? 'w-16' : 'w-14'} ${tool === id && (wide || sheet) ? 'bg-brass/10 text-brass' : 'text-muted hover:bg-white/5 hover:text-ink'}`}>
+      <Icon size={18} strokeWidth={1.6} />{name}
     </button>
+  )
+  const heading = (title, sub) => (
+    <div className="shrink-0 border-b border-[#222428] px-4 py-3">
+      <h2 className="text-sm font-semibold text-ink">{title}</h2>
+      {sub && <p className="text-xs text-muted">{sub}</p>}
+    </div>
   )
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col bg-paper text-ink">
-      <header className="flex shrink-0 items-center gap-2 border-b border-white/10 bg-paper2 px-3 py-2">
-        <a href="#" aria-label="back" className="rounded-md p-2 text-ink2 hover:bg-white/10"><ArrowLeft size={18} /></a>
-        <span className="min-w-0 grow truncate text-sm">{clip.title}{demo && <span className="ml-2 rounded bg-brass/20 px-2 py-0.5 text-[10px] text-brass">DESIGN PREVIEW</span>}</span>
-        <span className={`hidden text-xs sm:inline ${saved === 'saved' ? 'text-ok' : 'text-muted'}`}>{saved}</span>
-        <button type="button" aria-label="undo" className="rounded-md p-2 text-ink2 hover:bg-white/10" onClick={() => step(-1)}><Undo2 size={18} /></button>
-        <button type="button" aria-label="redo" className="rounded-md p-2 text-ink2 hover:bg-white/10" onClick={() => step(1)}><Redo2 size={18} /></button>
-        {link ? (
-          <a href={link} className="inline-flex items-center gap-1.5 rounded-md bg-ok px-4 py-1.5 text-sm font-medium text-black"><Download size={15} />Download</a>
-        ) : (
-          <button type="button" disabled={busy} onClick={exportClip} className="inline-flex items-center gap-1.5 rounded-md bg-brass px-4 py-1.5 text-sm font-medium text-brassink disabled:opacity-60"><Download size={15} />{busy ? 'Working' : 'Export'}</button>
-        )}
+    <div className="fixed inset-0 z-40 flex flex-col bg-[#0f1012] font-body text-ink">
+      <header className="grid shrink-0 grid-cols-[1fr_auto] items-center gap-2 border-b border-[#222428] bg-[#17181b] px-3 py-1.5 md:grid-cols-[1fr_auto_1fr]">
+        <span className={`hidden truncate text-xs md:block ${saved === 'saved' ? 'text-muted' : 'text-warn'}`}>{saved}</span>
+        <span className="min-w-0 truncate text-sm font-medium md:max-w-md">{clip.title}{demo && <span className="ml-2 text-xs text-brass">Design preview</span>}</span>
+        <div className="flex items-center justify-end gap-1">
+          <a href="#" aria-label="Back to clips" className="rounded-lg p-2 text-ink2 hover:bg-white/10 md:hidden"><Home size={17} /></a>
+          {link ? (
+            <a href={link} className="inline-flex items-center gap-1.5 rounded-lg bg-brass px-3 py-1.5 text-sm font-semibold text-brassink"><Download size={15} />Download</a>
+          ) : (
+            <button type="button" disabled={busy} onClick={exportClip} className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold text-ink hover:bg-white/10 disabled:opacity-60"><Download size={15} />{busy ? 'Exporting' : 'Export'}</button>
+          )}
+        </div>
       </header>
-      {status && <p className="shrink-0 bg-paper3 px-3 py-1 text-center text-xs text-ink2">{status}</p>}
+      {(status || saved.startsWith('not') || saved.startsWith('could')) && <p className="shrink-0 bg-[#1f2125] px-3 py-1 text-center text-xs text-ink2">{status || saved}</p>}
 
       <div className="flex min-h-0 grow">
-        <aside className="hidden shrink-0 md:flex">
-          <nav className="flex w-[72px] flex-col items-center gap-1 border-r border-white/10 bg-paper2 py-2">{TOOLS.map(([id, name, Icon]) => toolButton(id, name, Icon, true))}</nav>
-          <div className="w-80 overflow-y-auto border-r border-white/10 bg-paper2 p-3">{panel}</div>
-        </aside>
-        <main className="flex min-h-0 min-w-0 grow flex-col items-center gap-2 p-3">
-          <div className="flex min-h-0 w-full grow justify-center">
-            <div className="relative bg-black shadow-2xl" style={{ height: '100%', aspectRatio: '9 / 16', maxWidth: '100%' }}>
-              <video ref={video} src={clip.video} playsInline className="absolute inset-0 h-full w-full"
-                onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
-                onLoadedMetadata={(ev) => { ev.target.currentTime = s.start }} />
-              <canvas ref={canvas} width={W} height={H} className="absolute inset-0 h-full w-full cursor-pointer touch-none" onPointerDown={press} />
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-4">
-            <button type="button" aria-label={playing ? 'pause' : 'play'} onClick={togglePlay} className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-black">
-              {playing ? <Pause size={18} /> : <Play size={18} />}
-            </button>
-            <span ref={timeRef} className="font-mono text-xs text-ink2">0:00 / {fmt(length)}</span>
-          </div>
-        </main>
-      </div>
+        <nav className="hidden w-11 shrink-0 flex-col items-center gap-1 border-r border-[#222428] bg-[#17181b] py-2 md:flex">
+          <a href="#" aria-label="Back to clips" title="Back to clips" className="rounded-lg p-2 text-ink2 hover:bg-white/10"><Home size={17} /></a>
+          {icon('Undo', Undo2, () => step(-1))}
+          {icon('Redo', Redo2, () => step(1))}
+        </nav>
+        <div className="flex min-h-0 min-w-0 grow flex-col gap-2 p-2">
+          <div className="flex min-h-0 grow gap-2">
+            <aside className={`${card} hidden w-[340px] shrink-0 md:flex lg:w-[380px]`}>
+              <nav className="flex w-[76px] shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-[#222428] py-2">{TOOLS.map(([id, name, Icon]) => toolButton(id, name, Icon, true))}</nav>
+              <div className="flex min-w-0 grow flex-col">
+                {heading(...TITLES[tool])}
+                <div className="min-h-0 grow overflow-y-auto p-3">{panel}</div>
+              </div>
+            </aside>
 
-      <div className="h-[36vh] shrink-0 border-t border-white/10 bg-paper2 md:h-[32vh]">
-        <div className={sheet ? 'hidden h-full md:block' : 'h-full'}>{timeline}</div>
-        {sheet && <div className="h-full overflow-y-auto p-3 md:hidden">{panel}</div>}
+            <main className={`${card} flex min-w-0 grow flex-col`}>
+              {heading('Player')}
+              <div ref={stage} className="flex min-h-0 grow justify-center bg-[#0f1012] p-2">
+                <div className="relative bg-black" style={{ height: '100%', aspectRatio: '9 / 16', maxWidth: '100%' }}>
+                  <video ref={video} src={clip.video} playsInline muted={muted} className="absolute inset-0 h-full w-full"
+                    onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
+                    onLoadedMetadata={(ev) => { ev.target.currentTime = s.start }} />
+                  <canvas ref={canvas} width={W} height={H} className="absolute inset-0 h-full w-full cursor-pointer touch-none" onPointerDown={press} />
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center justify-center gap-2 border-t border-[#222428] px-2 py-1.5">
+                <span ref={timeRef} className="mr-auto whitespace-nowrap font-mono text-xs text-ink2">0:00 / {fmt(length)}</span>
+                {icon('Go to start', SkipBack, () => seek(s.start))}
+                <button type="button" aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#24262b] text-ink hover:bg-white/15">
+                  {playing ? <Pause size={16} /> : <Play size={16} />}
+                </button>
+                {icon('Go to end', SkipForward, () => seek(s.end - 0.05))}
+                <span className="ml-auto flex items-center">
+                  {icon(muted ? 'Unmute preview' : 'Mute preview', muted ? VolumeX : Volume2, () => setMuted(!muted))}
+                  <span className="hidden rounded-lg bg-[#1f2125] px-2 py-1 text-xs text-ink2 sm:inline">9:16</span>
+                  {icon('Full screen', Maximize, () => stage.current.requestFullscreen?.())}
+                </span>
+              </div>
+            </main>
+
+            <aside className={`${card} hidden w-72 shrink-0 flex-col lg:flex`}>
+              {heading('Inspector', TITLES[tool][0])}
+              <div className="min-h-0 grow overflow-y-auto p-3">{inspector}</div>
+            </aside>
+          </div>
+
+          <div className={`${card} h-[36vh] shrink-0 md:h-[32vh]`}>
+            <div className={sheet ? 'hidden h-full md:block' : 'h-full'}>{timeline}</div>
+            {sheet && <div className="h-full space-y-3 overflow-y-auto p-3 md:hidden">{panel}{inspector}</div>}
+          </div>
+          {/* Tablet widths have no room for a third column, so the inspector sits under the timeline. */}
+          <div className={`${card} hidden h-40 shrink-0 overflow-y-auto p-3 md:block lg:hidden`}>{inspector}</div>
+        </div>
       </div>
-      <nav className="flex shrink-0 gap-1 overflow-x-auto border-t border-white/10 bg-paper2 px-2 py-1 md:hidden">
-        <button type="button" onClick={() => setSheet(false)} className={`flex w-14 shrink-0 flex-col items-center gap-1 rounded-lg py-2 text-[11px] ${sheet ? 'text-muted' : 'bg-paper3 text-brass'}`}><Layers size={20} />Timeline</button>
+      <nav className="flex shrink-0 gap-1 overflow-x-auto border-t border-[#222428] bg-[#17181b] px-2 py-1 md:hidden">
+        <button type="button" onClick={() => setSheet(false)} className={`flex w-14 shrink-0 flex-col items-center gap-1.5 rounded-lg py-2.5 text-[11px] ${sheet ? 'text-muted' : 'bg-brass/10 text-brass'}`}><Layers size={18} />Timeline</button>
         {TOOLS.map(([id, name, Icon]) => toolButton(id, name, Icon, false))}
       </nav>
     </div>
