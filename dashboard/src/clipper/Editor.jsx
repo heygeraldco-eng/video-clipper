@@ -5,9 +5,9 @@ import Library from './Library'
 
 // One draw function makes both the preview and the exported overlay, so they match.
 const W = 1080, H = 1920
-const FONTS = ['Montserrat', 'Anton', 'Archivo Black', 'Bebas Neue', 'Poppins', 'Bangers', 'Inter']
-const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Bebas+Neue&family=Bangers&family=Inter:ital,wght@0,300;0,800;1,800&family=Poppins:wght@800&family=Montserrat:wght@800&display=swap'
-const font = (s, size) => `${s === 'Montserrat' || s === 'Poppins' || s === 'Inter' ? 800 : 400} ${size}px "${s}"`
+const FONTS = ['Montserrat', 'Anton', 'Archivo Black', 'Bebas Neue', 'Poppins', 'Bangers', 'Inter', 'Jost']
+const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Bebas+Neue&family=Bangers&family=Jost:ital,wght@0,800;1,800&family=Inter:ital,wght@0,300;0,800;1,800&family=Poppins:wght@800&family=Montserrat:wght@800&display=swap'
+const font = (s, size) => `${s === 'Montserrat' || s === 'Poppins' || s === 'Inter' || s === 'Jost' ? 800 : 400} ${size}px "${s}"`
 
 function lines(ctx, words, max) {
   const out = [[]]
@@ -35,7 +35,7 @@ function groups(words) {
 const HOOKS = { white: ['#fff', '#111'], black: ['#111', '#fff'], yellow: ['#ffe600', '#111'], red: ['#e11d48', '#fff'], outline: [null, '#fff'] }
 
 // Caption styles. A line can override any of these; the override lives on its words (w.cap).
-export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50 }, reveal: { name: 'Word reveal', font: 'Inter', size: 72, y: 88 }, spaced: { name: 'Spaced type', font: 'Inter', size: 80, y: 58 } }
+export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50 }, reveal: { name: 'Word reveal', font: 'Inter', size: 72, y: 88 }, spaced: { name: 'Spaced type', font: 'Inter', size: 80, y: 58 }, boxes: { name: 'Red & yellow', font: 'Jost', size: 56, x: 5, y: 57 } }
 const capStyle = (s, g) => ({ ...s, ...g[0].cap })
 const lineAt = (caps, t) => caps.findIndex((g, n) => t >= g[0].start && t < Math.min(g[g.length - 1].end + 0.3, caps[n + 1]?.[0].start ?? Infinity))
 // "Word reveal": the line builds up as it is spoken. A new word comes in faded and small for
@@ -72,6 +72,55 @@ function revealLine(ctx, t, c, g) {
       x += width + gap
     }
   })
+}
+
+// "Red & yellow": words collect in a red box on the left; the word that closes the sentence
+// (or the picked key word) lands bigger in a yellow box underneath.
+const boxKey = (c, g) => (g.find((w) => w.n === c.em) || (/[.?!]$/.test(g[g.length - 1].word) ? g[g.length - 1] : null))?.n
+function boxLine(ctx, t, c, g) {
+  const key = boxKey(c, g), left = (W * c.x) / 100, size = c.size, pad = size * 0.22, gap = size * 0.25
+  const face = (s) => `italic ${font(c.font, s)}`
+  ctx.save()
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = face(size)
+  const rows = [[]]
+  let used = 0
+  for (const w of g.filter((o) => o.n !== key)) {
+    const width = ctx.measureText(w.word.toUpperCase()).width
+    if (rows[rows.length - 1].length && used + gap + width > W - left - 60) { rows.push([]); used = 0 }
+    used += (rows[rows.length - 1].length ? gap : 0) + width
+    rows[rows.length - 1].push({ w, width })
+  }
+  let y = (H * c.y) / 100
+  for (const row of rows.filter((r) => r.length)) {
+    const shown = row.filter((o) => t >= o.w.start)
+    if (shown.length) {
+      ctx.globalAlpha = shown.length === 1 && t < shown[0].w.start + POP ? 0.55 : 1
+      ctx.fillStyle = '#e8402a'
+      ctx.fillRect(left, y - size * 0.66, shown.reduce((a, o) => a + o.width, 0) + gap * (shown.length - 1) + pad * 2, size * 1.32)
+    }
+    let x = left + pad
+    for (const { w, width } of row) {
+      ctx.globalAlpha = t < w.start ? 0.3 : t < w.start + POP ? 0.55 : 1
+      ctx.fillStyle = '#fff'
+      if (shown.length) ctx.fillText(w.word.toUpperCase(), x, y)
+      x += width + gap
+    }
+    y += size * 1.32
+  }
+  const last = g.find((w) => w.n === key)
+  if (last && t >= last.start) {
+    const word = last.word.toUpperCase()
+    ctx.font = face(size * 1.4)
+    const big = Math.min(size * 1.4, (size * 1.4 * (W - left - 80)) / ctx.measureText(word).width)
+    ctx.font = face(big)
+    const width = ctx.measureText(word).width + pad * 2.4
+    const mid = y + (rows[0].length ? big / 2 - size * 0.56 : 0)
+    ctx.globalAlpha = t < last.start + POP ? 0.55 : 1
+    ctx.fillStyle = '#111'; ctx.fillRect(left + 6, mid - big * 0.64 + 6, width, big * 1.28)
+    ctx.fillStyle = '#eefc2f'; ctx.fillRect(left, mid - big * 0.64, width, big * 1.28)
+    ctx.fillStyle = '#111'; ctx.fillText(word, left + pad * 1.2, mid)
+  }
+  ctx.restore()
 }
 
 // The single big word on screen, shrunk if it would not fit.
@@ -173,6 +222,7 @@ function draw(ctx, t, s, caps, imgs, video) {
   if (c.preset === 'invert') invertWord(ctx, t, c, caps[i], video)
   else if (c.preset === 'reveal') revealLine(ctx, t, c, caps[i])
   else if (c.preset === 'spaced') spacedWord(ctx, t, c, caps[i])
+  else if (c.preset === 'boxes') boxLine(ctx, t, c, caps[i])
   else text(caps[i], c.size, H * c.y / 100, (w) => (t >= w.start && t < w.end ? c.colour : '#fff'), undefined, '#000', c.font, (W * c.x) / 100)
 }
 
@@ -207,10 +257,11 @@ export async function renderStart(jobId, clip, s, words, say) {
     if (!document.fonts.check(font(face, 70))) throw new Error('A font did not load. Try again.')
   }
   await document.fonts.load('300 70px "Inter"')
+  await document.fonts.load('italic 800 70px "Jost"')
   const invert = s.subs && caps.some((g) => capStyle(s, g).preset === 'invert')
   await Promise.all(s.items.filter((it) => it.asset).map((it) => loadImage(it.asset)))
   const length = s.end - s.start
-  const marks = [...new Set([0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end, ...({ reveal: [POP], spaced: TYPE }[capStyle(s, g).preset] || []).map((d) => w.start + d)]), g[g.length - 1].end + 0.3])]
+  const marks = [...new Set([0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end, ...({ reveal: [POP], spaced: TYPE, boxes: [POP] }[capStyle(s, g).preset] || []).map((d) => w.start + d)]), g[g.length - 1].end + 0.3])]
     .filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
   const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
   const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert })
@@ -361,7 +412,9 @@ export default function Editor({ jobId, clip }) {
       const c = capStyle(s, g), ctx = canvas.current.getContext('2d')
       let width = W - 140, height = c.size * 2
       if (c.preset === 'invert') { const b = bigWord(ctx, t, c, g); width = b.width; height = b.size * 1.2 } else { ctx.font = font(c.font, c.size); width = Math.min(width, ctx.measureText(g.map((w) => w.word).join(' ')).width) }
-      if (Math.abs(px - (W * c.x) / 100) < width / 2 && Math.abs(py - (H * c.y) / 100) < height / 2) {
+      let midX = (W * c.x) / 100, midY = (H * c.y) / 100
+      if (c.preset === 'boxes') { midX += width / 2; midY += c.size; height = c.size * 4 }   // left-aligned, two rows
+      if (Math.abs(px - midX) < width / 2 && Math.abs(py - midY) < height / 2) {
         v.pause(); setTool('subs'); setCapLine(g[0].n)
         const x = ev.clientX, y = ev.clientY
         const move = (m) => setCap({ x: clamp(c.x + ((m.clientX - x) / r.width) * 100, 0, 100), y: clamp(c.y + ((m.clientY - y) / r.height) * 100, 0, 100) }, g)
@@ -466,7 +519,7 @@ export default function Editor({ jobId, clip }) {
       setWords((p) => p.map((w) => (w.cap ? { ...w, cap: Object.fromEntries(Object.entries(w.cap).filter(([k]) => !(k in change))) } : w)))
     }
   }
-  const pickPreset = (id) => setCap({ preset: id, font: PRESETS[id].font, size: PRESETS[id].size, y: PRESETS[id].y })
+  const pickPreset = (id) => setCap({ preset: id, font: PRESETS[id].font, size: PRESETS[id].size, y: PRESETS[id].y, x: PRESETS[id].x ?? 50 })
 
   useEffect(() => {
     if (!document.getElementById('clip-fonts')) {
@@ -683,10 +736,10 @@ export default function Editor({ jobId, clip }) {
               className={`rounded-lg bg-black py-3 text-sm ${id === 'invert' ? 'uppercase text-sky-200' : 'text-ink'} ${cs.preset === id ? 'ring-1 ring-brass' : ''}`}>{p.name}</button>
           ))}
         </div>
-        {cs.preset === 'reveal' && oneLine && (<>
+        {(cs.preset === 'reveal' || cs.preset === 'boxes') && oneLine && (<>
           {cap('Key word')}
           <div className="flex flex-wrap gap-2">
-            {line.map((w) => <button key={w.n} type="button" onClick={() => setCap({ em: w.n })} className={`${chip} ${keyWord(cs, line) === w.n ? 'ring-1 ring-brass' : ''}`}>{w.word}</button>)}
+            {line.map((w) => <button key={w.n} type="button" onClick={() => setCap({ em: w.n })} className={`${chip} ${(cs.preset === 'boxes' ? boxKey : keyWord)(cs, line) === w.n ? 'ring-1 ring-brass' : ''}`}>{w.word}</button>)}
           </div>
         </>)}
         {cap('Font')}
