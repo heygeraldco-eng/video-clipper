@@ -22,6 +22,28 @@ def clock(seconds):
     return f"{t // 36000}:{t // 600 % 60:02d}:{t % 600 / 10:04.1f}"
 
 
+def short_lines(rows, words, longest=12.0, shortest=5.0):
+    """Unpunctuated speech comes out as one very long line, which hides the real start of a
+    point. Break such lines at a pause or a new capitalised sentence, using the word times."""
+    out = []
+    for start, end, text in rows:
+        inside = [w for w in words if start <= (w["start"] + w["end"]) / 2 < end]
+        if end - start <= longest or not inside:
+            out.append((start, end, text))
+            continue
+        line = [inside[0]]
+        for w in inside[1:]:
+            word, length = w["word"].strip(), line[-1]["end"] - line[0]["start"]
+            new_sentence = word[:1].isupper() and word.split("'")[0] != "I"
+            if w["end"] - line[0]["start"] > longest or (
+                    length >= shortest and (new_sentence or w["start"] - line[-1]["end"] >= 0.4)):
+                out.append((line[0]["start"], line[-1]["end"], " ".join(x["word"].strip() for x in line)))
+                line = []
+            line.append(w)
+        out.append((line[0]["start"], line[-1]["end"], " ".join(x["word"].strip() for x in line)))
+    return out
+
+
 def transcribe(video, kind):
     import clip_polish
     import content_types
@@ -38,6 +60,8 @@ def transcribe(video, kind):
         lines = content_types.timed_lines(sents, content_types.loudness(video)).split("\n")
         rows = [(float(m[1]), float(m[2]), m[3]) for m in (re.match(r"\[([\d.]+)-([\d.]+)\] (.*)", l) for l in lines) if m]
         prompt = selector.MOVIE_PROMPT.replace("{movie or episode}", "movie" if kind == "movie" else "episode")
+    words = [w for seg in transcript.get("segments", []) for w in seg.get("words") or []]
+    rows = short_lines(rows, words)
     body = "\n".join(f"[{clock(a)} - {clock(b)}] {t}" for a, b, t in rows)
     prompt = prompt.replace("{max_clips}", str(selector.KEEP))
     head, label = prompt.split("\n{transcript}")[0].rsplit("\n", 1)   # label: "TRANSCRIPT:"
