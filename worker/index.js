@@ -85,9 +85,26 @@ async function writeQueue(env, items) {
   if (!r.ok) throw new Error(`Tigris said ${r.status}`);
 }
 const TYPES = ['general', 'podcast', 'movie', 'tv', 'trailer'];
-const dispatchCut = (env, video_url, content_type = 'general') => github(env, '/actions/workflows/cut.yml/dispatches', {
-  method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { video_url, content_type } }),
+// Podcasts, movies and shows are transcribed first; the clips are cut once the times come back.
+const dispatchCut = (env, video_url, content_type = 'general', extra = {}) => github(env, '/actions/workflows/cut.yml/dispatches', {
+  method: 'POST', body: JSON.stringify({ ref: 'main', inputs: {
+    video_url, content_type, task: ['podcast', 'movie', 'tv'].includes(content_type) ? 'transcribe' : 'clips', ...extra } }),
 });
+
+// Reads lines like "0:12:05 - 0:13:20 | title | hook | caption" out of a chat answer.
+function parseTimes(text) {
+  const after = String(text).split(/^\W*CLIPS\W*$/m).pop();
+  const time = '((?:\\d+:)?\\d{1,2}:\\d{2}(?:\\.\\d+)?)';
+  const line = new RegExp(`^(?:\\D{0,12}\\d{1,2}[.)]\\s+)?\\D{0,12}?${time}\\s*(?:-|–|—|to)\\s*${time}(.*)$`);
+  const seconds = (t) => t.split(':').reduce((sum, part) => sum * 60 + Number(part), 0);
+  return after.split('\n').flatMap((row) => {
+    const m = line.exec(row.trim());
+    if (!m) return [];
+    const [title = '', hook = '', caption = ''] = m[3].split('|').map((s) => s.replace(/\*\*/g, '').trim()).filter(Boolean);
+    const start = seconds(m[1]), end = seconds(m[2]);
+    return end - start >= 3 && end - start <= 600 ? [{ start, end, title: title.slice(0, 120), hook: hook.slice(0, 120), caption: caption.slice(0, 400) }] : [];
+  });
+}
 async function helper(request, env, path) {
   const token = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
   if (!env.HELPER_TOKEN || !same(token, env.HELPER_TOKEN)) return fail(401, 'Wrong helper token');
@@ -195,6 +212,29 @@ async function api(request, env, url) {
       return r.ok ? json({ ok: true }) : fail(502, `Storage said ${r.status}`);
     }
     return json({ looks: (await readJson(env, 'looks.json')) || [] });
+  }
+
+  if (path === '/transcripts' && method === 'GET') {
+    const ids = (await list(env, 'transcripts/', '/')).map((f) => f.split('/')[1]);
+    return json({ items: ids.sort().reverse() });
+  }
+  const tr = /^\/transcripts\/(\d{8}-\d{6}-\d+-(podcast|movie|tv))(\/file)?$/.exec(path);
+  if (tr) {
+    const [, id, kind, file] = tr;
+    if (file && method === 'GET') return proxyFile(request, env, `transcripts/${id}/transcript.txt`, `${kind}_transcript_${id.slice(0, 15)}.txt`);
+    if (method === 'DELETE') {
+      for (const key of await list(env, `transcripts/${id}/`)) await fetch(await presign(env, 'DELETE', key), { method: 'DELETE' });
+      return json({ ok: true });
+    }
+    if (method === 'POST') {
+      const clips = parseTimes((await request.json().catch(() => ({}))).times || '');
+      if (!clips.length) return fail(400, 'No times found. Each line should look like 0:12:05 - 0:13:20 | title');
+      if (clips.length > 30) return fail(400, 'Cut at most 30 clips at a time');
+      const source = await readJson(env, `transcripts/${id}/source.json`);
+      if (!source) return fail(404, 'This transcript is gone');
+      await dispatchCut(env, source.video_url, kind, { task: 'times', from_job: id, times: JSON.stringify(clips) });
+      return json({ ok: true, count: clips.length });
+    }
   }
 
   if (path === '/jobs' && method === 'GET') {
