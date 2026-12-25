@@ -5,15 +5,21 @@ import re
 import subprocess
 from collections import Counter
 
-# wide: keep the whole picture over blurred bands. bars: remove the film's own black bars.
+# shots: frame each shot on its own, like trailers. bars: remove the film's own black bars.
 TYPES = {
     "podcast": {"kind": "podcast"},
-    "movie": {"kind": "movie", "wide": True, "bars": True},
-    "tv": {"kind": "episode", "wide": True, "bars": True},
+    "movie": {"kind": "movie", "shots": True, "bars": True},
+    "tv": {"kind": "episode", "shots": True, "bars": True},
 }
 
 CURRENT = TYPES.get(os.environ.get("CONTENT_TYPE", ""), {})
-FRAMING = "WIDE" if CURRENT.get("wide") else None
+FRAMING = None   # never force one layout on a whole clip
+if CURRENT.get("shots"):
+    # One face -> full 9:16 that follows it; anything else -> the picture over a blurred
+    # copy, 36% of the screen high. Set before the framing code is loaded.
+    os.environ.setdefault("GENERAL_CONTENT_HEIGHT_RATIO", "0.36")
+    import split_layout
+    split_layout.detect_split_scenes = lambda *args, **kwargs: {}   # never stack two people
 EXTRA = ""   # gemini_worker.py adds this to the old picker's prompts; nothing to add now
 
 
