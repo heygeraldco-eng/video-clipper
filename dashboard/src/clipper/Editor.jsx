@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Download, Home, Image as ImageIcon, Layers, Maximize, Music, Pause, Play, Plus, Redo2, Scissors, SkipBack, SkipForward, Sparkles, Subtitles, Trash2, Type, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut, ArrowLeftToLine, ArrowRightToLine, Zap } from 'lucide-react'
 import { api, upload } from './api'
 import Library from './Library'
+import Timeline from './Timeline'
 
 // One draw function makes both the preview and the exported overlay, so they match.
 const W = 1080, H = 1920
@@ -285,21 +286,24 @@ function draw(ctx, t, s, caps, imgs, video) {
     text(s.hook.trim().split(/\s+/).map((word) => ({ word })), s.hookSize, H * s.hookY / 100, () => HOOKS[s.hookStyle][1], HOOKS[s.hookStyle][0])
   }
   if (!s.subs) return
-  const i = lineAt(caps, t)
-  if (i < 0) return
-  const c = capStyle(s, caps[i])
-  if (c.preset === 'invert') invertWord(ctx, t, c, caps[i], video)
-  else if (c.preset === 'reveal') revealLine(ctx, t, c, caps[i])
-  else if (c.preset === 'spaced') spacedWord(ctx, t, c, caps[i])
-  else if (c.preset === 'boxes') boxLine(ctx, t, c, caps[i])
-  else if (c.preset === 'yellow') wordLine(ctx, c, caps[i], (w) => (w.n === c.em ? hiOf(c, '#fff') : c.ink || c.colour))
-  else if (c.preset === 'glow') glowLine(ctx, t, c, caps[i])
-  else if (c.preset === 'glowpop') wordLine(ctx, c, caps[i], (w) => (w.n === c.em || (t >= w.start && t < w.end) ? c.colour : inkOf(c)))
+  for (const layer of [0, 1, 2]) {
+  const own = caps.filter((g) => (g[0].layer || 0) === layer)
+  const i = lineAt(own, t)
+  if (i < 0) continue
+  const c = capStyle(s, own[i])
+  if (c.preset === 'invert') invertWord(ctx, t, c, own[i], video)
+  else if (c.preset === 'reveal') revealLine(ctx, t, c, own[i])
+  else if (c.preset === 'spaced') spacedWord(ctx, t, c, own[i])
+  else if (c.preset === 'boxes') boxLine(ctx, t, c, own[i])
+  else if (c.preset === 'yellow') wordLine(ctx, c, own[i], (w) => (w.n === c.em ? hiOf(c, '#fff') : c.ink || c.colour))
+  else if (c.preset === 'glow') glowLine(ctx, t, c, own[i])
+  else if (c.preset === 'glowpop') wordLine(ctx, c, own[i], (w) => (w.n === c.em || (t >= w.start && t < w.end) ? c.colour : inkOf(c)))
   else {
     ctx.save()
     if (c.glow) halo(ctx, c, c.colour)
-    text(caps[i], c.size, H * c.y / 100, (w) => (w.n === c.em || (t >= w.start && t < w.end) ? c.colour : inkOf(c)), undefined, '#000', c.font, (W * c.x) / 100)
+    text(own[i], c.size, H * c.y / 100, (w) => (w.n === c.em || (t >= w.start && t < w.end) ? c.colour : inkOf(c)), undefined, '#000', c.font, (W * c.x) / 100)
     ctx.restore()
+  }
   }
 }
 
@@ -319,8 +323,10 @@ export const defaultsFor = (clip) => ({ start: clip.in, end: clip.out, hook: cli
 // The parts of an edit that make up a Look (style and position only, never text or timing of your own content).
 export const LOOK_KEYS = ['preset', 'x', 'font', 'size', 'y', 'colour', 'ink', 'glow', 'subs', 'hookStyle', 'hookY', 'hookSize', 'hookSecs', 'hookStart']
 export const pickLook = (s) => Object.fromEntries(LOOK_KEYS.map((k) => [k, s[k]]))
-const captionsOf = (s, words) => groups(words.map((w, n) => ({ ...w, n })).filter((w) => w.end > s.start && w.start < s.end && w.word.trim())
+const layerCaps = (s, words, layer) => groups(words.map((w, n) => ({ ...w, n })).filter((w) => (w.layer || 0) === layer).sort((a, b) => a.start - b.start).filter((w) => w.end > s.start && w.start < s.end && w.word.trim())
   .map((w) => ({ ...w, word: w.word.trim(), start: Math.max(0, w.start - s.start), end: Math.min(w.end, s.end) - s.start })))
+
+const captionsOf = (s, words) => [0, 1, 2].flatMap((l) => layerCaps(s, words, l))
 
 // Draws every overlay picture, uploads them and starts the render on GitHub. Returns the export id.
 export async function renderStart(jobId, clip, s, words, say) {
@@ -490,7 +496,7 @@ export default function Editor({ jobId, clip }) {
   const press = (ev) => {
     const r = canvas.current.getBoundingClientRect(), v = video.current
     const px = ((ev.clientX - r.left) / r.width) * W, py = ((ev.clientY - r.top) / r.height) * H
-    const caps = captions(), t = v.currentTime - s.start, g = s.subs && caps[lineAt(caps, t)]
+    const caps = captions(), t = v.currentTime - s.start, g = s.subs && caps.filter((x) => t >= x[0].start && t < x[x.length - 1].end + 0.3).sort((a, b) => Math.abs(py - (H * capStyle(s, a).y) / 100) - Math.abs(py - (H * capStyle(s, b).y) / 100))[0]
     if (g) {
       const c = capStyle(s, g), ctx = canvas.current.getContext('2d')
       let width = W - 140, height = c.size * 2
@@ -896,61 +902,12 @@ export default function Editor({ jobId, clip }) {
   )
   const divider = <span className="h-5 w-px shrink-0 bg-[#2a2d32]" />
 
-  // ---------- timeline ----------
-  const step_ = total / zoom > 60 ? 10 : total / zoom > 25 ? 5 : 2
-  const track = (ic, name, children, h = 'h-11') => (
-    <div className="flex border-b border-[#222428]">
-      <span className={`sticky left-0 z-20 flex w-28 shrink-0 items-center gap-2 border-r border-[#222428] bg-[#17181b] px-3 text-xs text-muted ${h}`}>{ic}{name}</span>
-      <div data-track className={`relative grow ${h}`}
-        onPointerDown={(ev) => { const r = ev.currentTarget.getBoundingClientRect(); seek(((ev.clientX - r.left) / r.width) * total) }}>
-        <div data-track className="absolute inset-x-0 inset-y-1">{children}</div>
-      </div>
-    </div>
-  )
   const timeline = (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[#222428] px-2 py-1">
-        {icon('Undo', Undo2, () => step(-1))}
-        {icon('Redo', Redo2, () => step(1))}
-        {divider}
-        {icon('Start the clip here', ArrowLeftToLine, trimStart)}
-        {icon('End the clip here', ArrowRightToLine, trimEnd)}
-        {icon('Delete selected', Trash2, remove, !(selItem || selAudio || selHook))}
-        {divider}
-        <button type="button" className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-ink2 hover:bg-white/10"
-          onClick={() => { pick('text'); addItem({ type: 'text', text: 'your text', style: 'white', size: 70 }) }}><Plus size={15} />Add text</button>
-        <span className="grow" />
-        {icon('Zoom out', ZoomOut, () => setZoom((z) => Math.max(1, z - 0.5)))}
-        <input type="range" aria-label="Zoom" className="w-24 shrink-0 accent-brass" min={1} max={8} step={0.5} value={zoom} onChange={(ev) => setZoom(Number(ev.target.value))} />
-        {icon('Zoom in', ZoomIn, () => setZoom((z) => Math.min(8, z + 0.5)))}
-      </div>
-      <div className="min-h-0 grow select-none overflow-auto">
-        <div className="relative min-h-full" style={{ width: `${zoom * 100}%` }}>
-          {track(null, '', Array.from({ length: Math.floor(total / step_) + 1 }, (_, i) => i * step_).map((t) => (
-            <span key={t} className="absolute inset-y-0 border-l border-[#33363c] pl-1 font-mono text-[10px] text-muted" style={{ left: `${(t / total) * 100}%` }}>{fmt(t)}</span>
-          )), 'h-7')}
-          {s.items.map((it) => (
-            <div key={it.id}>{track(it.type === 'text' ? <Type size={12} /> : <ImageIcon size={12} />, it.type === 'text' ? 'Text' : 'Image',
-              <Bar from={it.from} to={it.to} total={total} label={it.type === 'text' ? it.text : 'Image'} color={it.type === 'text' ? 'bg-violet-600' : 'bg-pink-600'}
-                selected={picked === it.id} onSelect={select(it.type === 'text' ? 'text' : 'media', it.id)} onDrag={dragItem(it)} />)}</div>
-          ))}
-          {s.hook.trim() && track(<Zap size={12} />, 'Hook',
-            <Bar from={s.start + s.hookStart} to={s.start + Math.min(s.hookStart + s.hookSecs, length)} total={total} label={s.hook} color="bg-amber-600"
-              selected={tool === 'hook'} onSelect={select('hook')} onDrag={dragHook} />)}
-          {s.subs && track(<Subtitles size={12} />, 'Captions', captions().map((g) => (
-            <Bar key={g[0].n} from={s.start + g[0].start} to={s.start + g[g.length - 1].end} total={total} label={g.map((w) => w.word).join(' ')} color="bg-emerald-600"
-              selected={tool === 'subs'} onSelect={() => { setTool('subs'); setCapLine(g[0].n) }} onDrag={(part, d) => retime(g, part, d)} />)))}
-          {track(<Scissors size={12} />, 'Clip', <Bar from={s.start} to={s.end} total={total} label="Clip" color="bg-sky-700" bg={clip.thumb}
-            selected={tool === 'clip'} onSelect={select('clip')} onDrag={dragTrim} />)}
-          {s.audio.map((a) => (
-            <div key={a.id}>{track(<Music size={12} />, 'Audio', <Bar from={a.from} to={a.to} total={total} label={a.name} color="bg-teal-700" selected={tool === 'audio'} onSelect={select('audio', a.id)} onDrag={dragAudio(a)} />)}</div>
-          ))}
-          <div className="pointer-events-none absolute inset-y-0 left-28 right-0 z-10">
-            <span ref={playhead} className="absolute inset-y-0 w-0.5 bg-brass"><i className="absolute -left-[5px] top-0 border-x-[6px] border-t-8 border-x-transparent border-t-brass" /></span>
-          </div>
-        </div>
-      </div>
-    </div>
+    <Timeline {...{ s, setS, words, setWords, total, zoom, setZoom, video, playhead, step, retime, dragTrim, dragHook, dragItem, dragAudio }}
+      caps={captions()}
+      pick={(id, itemId) => select(id, itemId)()}
+      pickCap={(n) => { setTool('subs'); setCapLine(n) }}
+      addText={() => { pick('text'); addItem({ type: 'text', text: 'your text', style: 'white', size: 70 }) }} />
   )
 
   const toolButton = (id, name, Icon, wide) => (
