@@ -3,6 +3,8 @@ import { Download, Home, Image as ImageIcon, Layers, Maximize, Music, Pause, Pla
 import { api, upload } from './api'
 import Library from './Library'
 import Timeline from './Timeline'
+import TextPanel, { TextStyles } from './TextPanel'
+import { drawText, textMarks, loadTextFonts } from './textfx'
 
 // One draw function makes both the preview and the exported overlay, so they match.
 const W = 1080, H = 1920
@@ -277,8 +279,7 @@ function draw(ctx, t, s, caps, imgs, video) {
     if (it.type === 'image') {
       if (img?.complete && img.width) { const w = (W * it.size) / 100, h = (w * img.height) / img.width; ctx.drawImage(img, -w / 2, -h / 2, w, h) }
     } else {
-      ctx.translate(-W / 2, 0)
-      text(it.text.split(/\s+/).map((word) => ({ word })), it.size, 0, () => HOOKS[it.style][1], HOOKS[it.style][0])
+      drawText(ctx, it, t - (it.from - s.start), s.font)
     }
     ctx.restore()
   }
@@ -344,12 +345,13 @@ export async function renderStart(jobId, clip, s, words, say) {
   await document.fonts.load('600 70px "Inter"')
   await document.fonts.load('italic 900 70px "Inter"')
   const invert = s.subs && caps.some((g) => capStyle(s, g).preset === 'invert')
+  await loadTextFonts(s.items)
   await Promise.all(s.items.filter((it) => it.asset).map((it) => loadImage(it.asset)))
   const length = s.end - s.start
   // The export takes up to 900 pictures. Long clips drop the in-between animation steps.
   const tidy = (list) => [...new Set(list.filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
   const base = [0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
-  const moving = caps.flatMap((g) => g.flatMap((w) => ({ reveal: [POP], spaced: TYPE, boxes: [POP], glow: GLOW }[capStyle(s, g).preset] || []).map((d) => w.start + d)))
+  const moving = caps.flatMap((g) => g.flatMap((w) => ({ reveal: [POP], spaced: TYPE, boxes: [POP], glow: GLOW }[capStyle(s, g).preset] || []).map((d) => w.start + d))).concat(textMarks(s))
   let marks = tidy([...base, ...moving])
   if (marks.length > 901) marks = tidy(base)
   const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
@@ -705,11 +707,8 @@ export default function Editor({ jobId, clip }) {
   ))
   const itemPanel = (type) => item?.type === type && (
     <div className="space-y-2 rounded-lg bg-[#1f2125]/60 p-3">
-      {type === 'text' && (<>
-        <input className={field} value={item.text} onChange={(ev) => editItem(item.id, { text: ev.target.value })} />
-        {swatches(item.style, (k) => editItem(item.id, { style: k }))}
-      </>)}
-      {[['Size', 'size', type === 'text' ? 30 : 5, type === 'text' ? 200 : 100], ['Rotate', 'rot', -180, 180], ['Left to right', 'x', 0, 100], ['Top to bottom', 'y', 0, 100]].map(([name, k, min, max]) => (
+      {type === 'text' && <TextPanel item={item} change={(c) => editItem(item.id, c)} />}
+      {[['Size', 'size', type === 'text' ? 30 : 5, type === 'text' ? 300 : 100], ['Rotate', 'rot', -180, 180], ['Left to right', 'x', 0, 100], ['Top to bottom', 'y', 0, 100]].map(([name, k, min, max]) => (
         <label key={k} className="block text-xs text-ink2">{name}<span className="float-right text-muted">{Math.round(item[k])}</span>
           <input type="range" className="w-full accent-brass" min={min} max={max} value={item[k]} onChange={(ev) => editItem(item.id, { [k]: Number(ev.target.value) })} />
         </label>
@@ -738,6 +737,7 @@ export default function Editor({ jobId, clip }) {
       </>)}
       {tool === 'text' && (<>
         {addLabel(<Plus size={16} />, 'Add text', <button type="button" className="hidden" onClick={() => addItem({ type: 'text', text: 'your text', style: 'white', size: 70 })} />)}
+        <TextStyles add={(look) => addItem({ type: 'text', text: 'your text', size: 90, ...look })} />
         {itemList('text', (it) => it.text)}
       </>)}
       {tool === 'subs' && (<>
