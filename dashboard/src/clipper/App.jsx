@@ -72,7 +72,7 @@ function NewJob({ onStarted, onError }) {
         </select>
       </label>
       <button className="btn-primary w-full" disabled={!!busy || (mode === 'url' ? !url : !file)}>
-        {busy ? <><Loader2 size={16} className="animate-spin" /> {busy}</> : 'Generate clips'}
+        {busy ? <><Loader2 size={16} className="animate-spin" /> {busy}</> : type === 'trailer' ? 'Generate clip' : 'Get transcript'}
       </button>
     </form>
   )
@@ -137,6 +137,35 @@ function ClipCard({ clip, onPlay, onEdit }) {
         </div>
       </div>
     </article>
+  )
+}
+
+// Step 1 gives a transcript file; step 2 takes the times back and cuts them.
+function Transcript({ id, onCut, onGone, onError }) {
+  const [open, setOpen] = useState(false)
+  const [times, setTimes] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [, day, time, kind] = id.match(/^(\d{8})-(\d{6})-\d+-(\w+)$/) || []
+  const made = `${day?.slice(0, 4)}-${day?.slice(4, 6)}-${day?.slice(6)}T${time?.slice(0, 2)}:${time?.slice(2, 4)}:00Z`
+  const cut = async () => {
+    setBusy(true)
+    try { const r = await api(`/transcripts/${id}`, 'POST', { times }); setTimes(''); setOpen(false); onCut(r.count) } catch (err) { onError(err) } finally { setBusy(false) }
+  }
+  return (
+    <div className="card p-3 space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm text-ink2 grow">{kind} · {when(made)}</span>
+        <a className="btn-quiet" href={`/api/transcripts/${id}/file`}><Download size={14} /> transcript</a>
+        <button className="btn-quiet" onClick={() => setOpen(!open)}>paste times</button>
+        <button className="btn-danger" aria-label="delete transcript" onClick={() => window.confirm('Delete this transcript?') && api(`/transcripts/${id}`, 'DELETE').then(onGone, onError)}><Trash2 size={14} /></button>
+      </div>
+      {open && (
+        <>
+          <textarea className="input-field w-full h-40 font-mono text-xs" placeholder="0:12:05 - 0:13:20 | title | hook | caption" value={times} onChange={(e) => setTimes(e.target.value)} />
+          <button className="btn-primary" disabled={busy || !times.trim()} onClick={cut}>cut these clips</button>
+        </>
+      )}
+    </div>
   )
 }
 
@@ -213,6 +242,12 @@ export default function App() {
     return () => clearTimeout(timer)
   }, [notice])
 
+  // Listing storage is rationed, so only look again when the number of busy jobs changes.
+  const [transcripts, setTranscripts] = useState([])
+  const active = jobs?.filter((j) => j.state === 'running').length
+  const loadTranscripts = useCallback(() => api('/transcripts').then((d) => setTranscripts(d.items)).catch(report), [report])
+  useEffect(() => { if (loggedIn) loadTranscripts() }, [loggedIn, active, loadTranscripts])
+
   // The editor is its own page at #edit/<job>/<clip>, so back and reload work.
   const [hash, setHash] = useState(window.location.hash)
   useEffect(() => {
@@ -254,6 +289,14 @@ export default function App() {
       <NewJob onError={report} onStarted={() => { setNotice('Job started. It appears below in a few seconds.'); setTimeout(refresh, 5000) }} />
       {notice && <p className="text-sm text-ok">{notice}</p>}
       {error && <p className="text-sm text-danger">{error}</p>}
+
+      {transcripts.length > 0 && (
+        <section className="space-y-2">
+          <p className="eyebrow">Transcripts</p>
+          {transcripts.map((id) => <Transcript key={id} id={id} onError={report} onGone={loadTranscripts}
+            onCut={(n) => { setNotice(`Cutting ${n} clips. The job appears below in a few seconds.`); setTimeout(refresh, 5000) }} />)}
+        </section>
+      )}
 
       <section className="space-y-2">
         <p className="eyebrow">Jobs</p>
