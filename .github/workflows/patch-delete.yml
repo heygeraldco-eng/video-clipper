@@ -1,0 +1,163 @@
+name: Patch delete
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Edit the server and the dashboard
+        run: |
+          python3 - <<'PY'
+          def edit(path, pairs, spans=()):
+              s = open(path, encoding='utf-8').read()
+              for old, new in pairs:
+                  assert s.count(old) == 1, 'not found once: ' + old
+                  s = s.replace(old, new)
+              for start, end, new in spans:
+                  a = s.index(start)
+                  b = s.index(end, a)
+                  s = s[:a] + new + s[b:]
+              open(path, 'w', encoding='utf-8').write(s)
+
+          helpers = """// A plain delete on B2 only hides a file, so every stored version is removed by its id.
+          // A Worker may make only 50 requests at a time: work stops at the budget and the dashboard asks again.
+          async function versions(env, prefix, tigris = false) {
+            const t = tigris || (!!env.ASSETS_BUCKET && prefix.startsWith('assets/'));
+            const query = t ? { 'list-type': '2', prefix } : { versions: '', prefix };
+            const r = await fetch(await presign(env, 'GET', '', { query, tigris: t }));
+            if (!r.ok) throw new Error(`Listing ${t ? 'Tigris' : 'B2'} failed (${r.status})`);
+            return [...(await r.text()).matchAll(/<(Contents|Version|DeleteMarker)>([\\s\\S]*?)<\\/\\1>/g)].map(([, kind, x]) => {
+              const tag = (n) => new RegExp(`<${n}>([^<]*)</${n}>`).exec(x)?.[1];
+              return { key: tag('Key'), version: tag('VersionId'), latest: tag('IsLatest') === 'true', marker: kind === 'DeleteMarker', size: Number(tag('Size') || 0), tigris: t };
+            });
+          }
+          async function erase(env, files, budget) {
+            // Hide markers go last, so an old version never comes back halfway through.
+            for (const f of [...files].sort((a, b) => a.marker - b.marker)) {
+              if (budget.left-- <= 0) return false;
+              const query = f.version && !f.tigris ? { versionId: f.version } : {};
+              const r = await fetch(await presign(env, 'DELETE', f.key, { tigris: f.tigris, query }), { method: 'DELETE' });
+              if (!r.ok && r.status !== 404) throw new Error(`Could not delete ${f.key} (${r.status}). Check that the storage key allows deleting.`);
+            }
+            return true;
+          }
+          async function wipe(env, prefix, budget, tigris) {
+            budget.left--;
+            const files = await versions(env, prefix, tigris);
+            return await erase(env, files, budget) && files.length < 1000;
+          }
+
+          // Job folders are named"""
+
+          routes = """if (m && method === 'DELETE') {
+              const id = m[1], budget = { left: 34 };
+              const exported = await versions(env, `exports/${id}/`);
+              for (const file of exported) {
+                const n = /(\\d+)\\.mp4$/.exec(file.key)?.[1];
+                if (budget.left <= 0 || (n && !await wipe(env, `projects/${n}/`, budget)) || !await erase(env, [file], budget)) return json({ more: true });
+              }
+              for (const prefix of [`exports/${id}/`, `edits/${id}/`, `jobs/${id}/`]) {
+                if (budget.left <= 0 || !await wipe(env, prefix, budget)) return json({ more: true });
+              }
+              await github(env, `/actions/runs/${id.split('-')[2]}`, { method: 'DELETE' }).catch(() => {});
+              return json({ ok: true });
+            }
+            const dr = /^\\/runs\\/(\\d+)$/.exec(path);
+            if (dr && method === 'DELETE') {
+              await github(env, `/actions/runs/${dr[1]}`, { method: 'DELETE' });
+              return json({ ok: true });
+            }
+            const areas = { sources: 'sources/', exports: 'exports/', projects: 'projects/', clips: 'jobs/', yt: 'yt/' };
+            if (path === '/storage' && method === 'GET') {
+              const names = Object.keys(areas).filter((a) => a !== 'yt' || hasTigris(env));
+              return json({ areas: await Promise.all(names.map(async (area) => {
+                const files = await versions(env, areas[area], area === 'yt');
+                return { area, count: files.length, bytes: files.reduce((n, f) => n + f.size, 0) };
+              })) });
+            }
+            const st = /^\\/storage\\/(sources|exports|projects|yt|hidden)$/.exec(path);
+            if (st && method === 'DELETE') {
+              const budget = { left: 35 };
+              if (st[1] !== 'hidden') return json({ more: !await wipe(env, areas[st[1]], budget, st[1] === 'yt') });
+              const old = (await versions(env, '')).filter((f) => f.marker || !f.latest);
+              return json({ more: !await erase(env, old, budget) });
+            }
+            """
+
+          edit('worker/index.js', [
+              ("// Job folders are named", helpers),
+              ("await writeQueue(env, (await readQueue(env)).filter((i) => i.id !== qd[1]));",
+               "await writeQueue(env, (await readQueue(env)).filter((i) => i.id !== qd[1]));\n    await wipe(env, `yt/${qd[1]}.mp4`, { left: 30 }, true);"),
+              ("for (const key of await list(env, `transcripts/${id}/`)) await fetch(await presign(env, 'DELETE', key), { method: 'DELETE' });\n      return json({ ok: true });",
+               "return json({ more: !await wipe(env, `transcripts/${id}/`, { left: 35 }) });"),
+              ("await fetch(await presign(env, 'DELETE', kind === 'image' ? `assets/${id}.json` : `assets/audio/${id}`), { method: 'DELETE' });",
+               "await wipe(env, kind === 'image' ? `assets/${id}.json` : `assets/audio/${id}`, { left: 30 });"),
+          ], [("if (m && method === 'DELETE') {", "return fail(404, 'Not found');", routes)])
+
+          panel = """const drain = async (path) => { while ((await api(path, 'DELETE')).more); }
+          const AREAS = { sources: ['Uploaded videos', 'Transcripts from uploads can no longer be cut.'], exports: ['Finished exports', 'Download links stop working.'],
+            projects: ['Export frames', 'Do not do this while an export is running.'], yt: ['YouTube downloads (Tigris)', 'Do not do this while a job is running.'],
+            clips: ['Clips', 'Delete these from their job on Home.'], hidden: ['Hidden leftovers on B2', 'Removes files already deleted or replaced.'] }
+          function Storage({ onError }) {
+            const [rows, setRows] = useState(null)
+            const [busy, setBusy] = useState('')
+            const load = async () => {
+              setBusy('load')
+              try { setRows((await api('/storage')).areas) } catch (err) { onError(err) } finally { setBusy('') }
+            }
+            const empty = async (area) => {
+              if (!window.confirm(`${AREAS[area][0]}: delete for good? ${AREAS[area][1]}`)) return
+              setBusy(area)
+              try { await drain(`/storage/${area}`); await load() } catch (err) { onError(err); setBusy('') }
+            }
+            return (
+              <section className={CARD}>
+                <Head icon={Trash2} title="Storage"><button type="button" className={BTN} disabled={!!busy} onClick={load}>{busy === 'load' ? 'Checking' : 'Check storage'}</button></Head>
+                <div className="space-y-2 p-3">
+                  {[...(rows || []), { area: 'hidden' }].map((r) => (
+                    <div key={r.area} className="flex items-center gap-2 text-sm text-ink2">
+                      <span className="grow">{AREAS[r.area][0]}</span>
+                      {r.count !== undefined && <span className="text-xs text-muted">{r.count} files, {(r.bytes / 1e6).toFixed(1)} MB</span>}
+                      {r.area !== 'clips' && <button type="button" className={BTN} disabled={!!busy} onClick={() => empty(r.area)}>{busy === r.area ? 'Deleting' : 'Empty'}</button>}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )
+          }
+
+          function Login("""
+
+          remove = """const remove = async (job) => {
+              if (!window.confirm(job.id ? 'Delete this job, its clips, edits and exports for good?' : 'Delete this failed job?')) return
+              try {
+                setNotice('Deleting')
+                await drain(job.id ? `/jobs/${job.id}` : `/runs/${job.run}`)
+                setOpen(null); setNotice(''); refresh()
+              } catch (err) { setNotice(''); report(err) }
+            }
+
+            """
+
+          edit('dashboard/src/clipper/App.jsx', [
+              ("function Login(", panel),
+              ("api(`/transcripts/${id}`, 'DELETE').then(onGone, onError)", "drain(`/transcripts/${id}`).then(onGone, onError)"),
+              ("{job.id && job.state !== 'running' && <button", "{!job.queue && (job.state === 'failed' || (job.id && job.state !== 'running')) && <button"),
+              ('<section className={CARD}><Head icon={ImageIcon} title="Assets" /><div className="p-4"><Library /></div></section>',
+               '<><section className={CARD}><Head icon={ImageIcon} title="Assets" /><div className="p-4"><Library /></div></section><Storage onError={report} /></>'),
+          ], [("const remove = async (job) => {", "const assets = hash", remove)])
+          PY
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check it builds, then commit
+        run: |
+          cp worker/index.js /tmp/worker.mjs && node --check /tmp/worker.mjs
+          (cd dashboard && npm ci && npx vite build -c vite.clipper.config.js)
+          git config user.name github-actions
+          git config user.email github-actions@users.noreply.github.com
+          git add worker/index.js dashboard/src/clipper/App.jsx
+          git commit -m "Delete for good, delete failed jobs, storage cleanup"
+          git push
