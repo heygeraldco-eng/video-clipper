@@ -6,7 +6,7 @@ import Library from './Library'
 // One draw function makes both the preview and the exported overlay, so they match.
 const W = 1080, H = 1920
 const FONTS = ['Montserrat', 'Anton', 'Archivo Black', 'Bebas Neue', 'Poppins', 'Bangers', 'Inter', 'Jost']
-const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Bebas+Neue&family=Bangers&family=Jost:ital,wght@0,800;1,800&family=Inter:ital,wght@0,300;0,800;1,800&family=Poppins:wght@800&family=Montserrat:wght@800&display=swap'
+const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Bebas+Neue&family=Bangers&family=Jost:ital,wght@0,800;1,800&family=Inter:ital,wght@0,300;0,600;0,800;1,800;1,900&family=Poppins:wght@800&family=Montserrat:wght@800&display=swap'
 const font = (s, size) => `${s === 'Montserrat' || s === 'Poppins' || s === 'Inter' || s === 'Jost' ? 800 : 400} ${size}px "${s}"`
 
 function lines(ctx, words, max) {
@@ -35,7 +35,7 @@ function groups(words) {
 const HOOKS = { white: ['#fff', '#111'], black: ['#111', '#fff'], yellow: ['#ffe600', '#111'], red: ['#e11d48', '#fff'], outline: [null, '#fff'] }
 
 // Caption styles. A line can override any of these; the override lives on its words (w.cap).
-export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50 }, reveal: { name: 'Word reveal', font: 'Inter', size: 72, y: 88 }, spaced: { name: 'Spaced type', font: 'Inter', size: 80, y: 58 }, boxes: { name: 'Red & yellow', font: 'Jost', size: 56, x: 5, y: 57 }, yellow: { name: 'Clean yellow', font: 'Montserrat', size: 44, colour: '#ffe62e', y: 67 } }
+export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50 }, reveal: { name: 'Word reveal', font: 'Inter', size: 72, y: 88 }, spaced: { name: 'Spaced type', font: 'Inter', size: 80, y: 58 }, boxes: { name: 'Red & yellow', font: 'Jost', size: 56, x: 5, y: 57 }, yellow: { name: 'Clean yellow', font: 'Montserrat', size: 44, colour: '#ffe62e', y: 67 }, glow: { name: 'Soft glow', font: 'Inter', size: 64, y: 64 } }
 const capStyle = (s, g) => ({ ...s, ...g[0].cap })
 const lineAt = (caps, t) => caps.findIndex((g, n) => t >= g[0].start && t < Math.min(g[g.length - 1].end + 0.3, caps[n + 1]?.[0].start ?? Infinity))
 // "Word reveal": the line builds up as it is spoken. A new word comes in faded and small for
@@ -135,6 +135,50 @@ function plainLine(ctx, c, g) {
   }
   ctx.fillStyle = c.colour; ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = 3
   rows.forEach((row, r) => ctx.fillText(row, (W * c.x) / 100, (H * c.y) / 100 + (r - (rows.length - 1) / 2) * c.size * 1.25))
+  ctx.restore()
+}
+
+// "Soft glow": small glowing words that rise and fade in. Words picked as headline (cap.big)
+// show huge in orange at the top instead.
+const GLOW = [0.08, 0.16]
+function glowLine(ctx, t, c, g) {
+  const big = c.big || [], small = g.filter((w) => !big.includes(w.n))
+  const face = (size) => (c.font === 'Inter' ? `600 ${size}px "Inter"` : font(c.font, size))
+  const stage = (w) => GLOW.filter((d) => t >= w.start + d).length
+  const fade = (w) => { const k = stage(w); ctx.globalAlpha = [0.3, 0.65, 1][k]; return [0.35, 0.15, 0][k] }
+  ctx.save()
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.font = face(c.size)
+  const gap = c.size * 0.22, rows = [[]]
+  let used = 0
+  for (const w of small) {
+    const width = ctx.measureText(w.word).width
+    if (rows[rows.length - 1].length && used + gap + width > W - 200) { rows.push([]); used = 0 }
+    used += (rows[rows.length - 1].length ? gap : 0) + width
+    rows[rows.length - 1].push({ w, width })
+  }
+  ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(255,255,255,.6)'; ctx.shadowBlur = 22
+  rows.forEach((row, r) => {
+    let x = (W * c.x) / 100 - (row.reduce((a, o) => a + o.width, 0) + gap * (row.length - 1)) / 2
+    for (const { w, width } of row) {
+      if (t >= w.start) { const lift = fade(w); ctx.fillText(w.word, x, (H * c.y) / 100 + (r - (rows.length - 1) / 2) * c.size * 1.15 + lift * c.size) }
+      x += width + gap
+    }
+  })
+  const head = g.filter((w) => big.includes(w.n))
+  if (head.length && t >= head[0].start) {
+    const words = head.map((w) => w.word.replace(/[.,]+$/, '').toLowerCase()).join(' ')
+    const big9 = (size) => `italic 900 ${size}px "Inter"`
+    let size = c.size * 3.6
+    ctx.font = big9(size)
+    size = Math.min(size, (size * (W - 120)) / ctx.measureText(words).width)
+    ctx.font = big9(size)
+    const width = ctx.measureText(words).width, x = (W - width) / 2
+    const paint = ctx.createLinearGradient(x, 0, x + width, 0)
+    paint.addColorStop(0, '#b4532e'); paint.addColorStop(0.45, '#f2a47f'); paint.addColorStop(1, '#b4532e')
+    const lift = fade(head[0])
+    ctx.fillStyle = paint; ctx.shadowColor = 'rgba(226,110,60,.55)'; ctx.shadowBlur = 40
+    ctx.fillText(words, x, H * 0.1 + lift * size * 0.5)
+  }
   ctx.restore()
 }
 
@@ -239,6 +283,7 @@ function draw(ctx, t, s, caps, imgs, video) {
   else if (c.preset === 'spaced') spacedWord(ctx, t, c, caps[i])
   else if (c.preset === 'boxes') boxLine(ctx, t, c, caps[i])
   else if (c.preset === 'yellow') plainLine(ctx, c, caps[i])
+  else if (c.preset === 'glow') glowLine(ctx, t, c, caps[i])
   else text(caps[i], c.size, H * c.y / 100, (w) => (t >= w.start && t < w.end ? c.colour : '#fff'), undefined, '#000', c.font, (W * c.x) / 100)
 }
 
@@ -274,11 +319,17 @@ export async function renderStart(jobId, clip, s, words, say) {
   }
   await document.fonts.load('300 70px "Inter"')
   await document.fonts.load('italic 800 70px "Jost"')
+  await document.fonts.load('600 70px "Inter"')
+  await document.fonts.load('italic 900 70px "Inter"')
   const invert = s.subs && caps.some((g) => capStyle(s, g).preset === 'invert')
   await Promise.all(s.items.filter((it) => it.asset).map((it) => loadImage(it.asset)))
   const length = s.end - s.start
-  const marks = [...new Set([0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end, ...({ reveal: [POP], spaced: TYPE, boxes: [POP] }[capStyle(s, g).preset] || []).map((d) => w.start + d)]), g[g.length - 1].end + 0.3])]
-    .filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
+  // The export takes up to 900 pictures. Long clips drop the in-between animation steps.
+  const tidy = (list) => [...new Set(list.filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
+  const base = [0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
+  const moving = caps.flatMap((g) => g.flatMap((w) => ({ reveal: [POP], spaced: TYPE, boxes: [POP], glow: GLOW }[capStyle(s, g).preset] || []).map((d) => w.start + d)))
+  let marks = tidy([...base, ...moving])
+  if (marks.length > 901) marks = tidy(base)
   const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
   const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert })
   // Upload 8 at a time. Each lane has its own canvas so frames cannot mix.
@@ -756,6 +807,12 @@ export default function Editor({ jobId, clip }) {
           {cap('Key word')}
           <div className="flex flex-wrap gap-2">
             {line.map((w) => <button key={w.n} type="button" onClick={() => setCap({ em: w.n })} className={`${chip} ${(cs.preset === 'boxes' ? boxKey : keyWord)(cs, line) === w.n ? 'ring-1 ring-brass' : ''}`}>{w.word}</button>)}
+          </div>
+        </>)}
+        {cs.preset === 'glow' && oneLine && (<>
+          {cap('Headline words (big, at the top)')}
+          <div className="flex flex-wrap gap-2">
+            {line.map((w) => { const on = cs.big?.includes(w.n); return <button key={w.n} type="button" onClick={() => setCap({ big: on ? cs.big.filter((n) => n !== w.n) : [...(cs.big || []), w.n] })} className={`${chip} ${on ? 'ring-1 ring-brass' : ''}`}>{w.word}</button> })}
           </div>
         </>)}
         {cap('Font')}
