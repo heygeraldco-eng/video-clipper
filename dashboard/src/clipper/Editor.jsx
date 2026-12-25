@@ -35,7 +35,7 @@ function groups(words) {
 const HOOKS = { white: ['#fff', '#111'], black: ['#111', '#fff'], yellow: ['#ffe600', '#111'], red: ['#e11d48', '#fff'], outline: [null, '#fff'] }
 
 // Caption styles. A line can override any of these; the override lives on its words (w.cap).
-export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50 }, reveal: { name: 'Word reveal', font: 'Inter', size: 72, y: 88 }, spaced: { name: 'Spaced type', font: 'Inter', size: 80, y: 58 }, boxes: { name: 'Red & yellow', font: 'Jost', size: 56, x: 5, y: 57 }, yellow: { name: 'Clean yellow', font: 'Montserrat', size: 44, colour: '#ffe62e', y: 67 }, glow: { name: 'Soft glow', font: 'Inter', size: 64, y: 64 } }
+export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50 }, reveal: { name: 'Word reveal', font: 'Inter', size: 72, y: 88 }, spaced: { name: 'Spaced type', font: 'Inter', size: 88, y: 58 }, boxes: { name: 'Red & yellow', font: 'Jost', size: 56, x: 5, y: 57 }, yellow: { name: 'Clean yellow', font: 'Montserrat', size: 50, colour: '#ffe62e', y: 67 }, glow: { name: 'Soft glow', font: 'Inter', size: 64, y: 64 } }
 const capStyle = (s, g) => ({ ...s, ...g[0].cap })
 const lineAt = (caps, t) => caps.findIndex((g, n) => t >= g[0].start && t < Math.min(g[g.length - 1].end + 0.3, caps[n + 1]?.[0].start ?? Infinity))
 // "Word reveal": the line builds up as it is spoken. A new word comes in faded and small for
@@ -156,11 +156,11 @@ function glowLine(ctx, t, c, g) {
     used += (rows[rows.length - 1].length ? gap : 0) + width
     rows[rows.length - 1].push({ w, width })
   }
-  ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(255,255,255,.6)'; ctx.shadowBlur = 22
+  ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(255,255,255,.95)'; ctx.shadowBlur = 32
   rows.forEach((row, r) => {
     let x = (W * c.x) / 100 - (row.reduce((a, o) => a + o.width, 0) + gap * (row.length - 1)) / 2
     for (const { w, width } of row) {
-      if (t >= w.start) { const lift = fade(w); ctx.fillText(w.word, x, (H * c.y) / 100 + (r - (rows.length - 1) / 2) * c.size * 1.15 + lift * c.size) }
+      if (t >= w.start) { const lift = fade(w), y = (H * c.y) / 100 + (r - (rows.length - 1) / 2) * c.size * 1.15 + lift * c.size; ctx.fillText(w.word, x, y); ctx.fillText(w.word, x, y) }  // twice: a stronger halo
       x += width + gap
     }
   })
