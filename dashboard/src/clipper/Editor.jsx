@@ -5,9 +5,9 @@ import Library from './Library'
 
 // One draw function makes both the preview and the exported overlay, so they match.
 const W = 1080, H = 1920
-const FONTS = ['Montserrat', 'Anton', 'Archivo Black']
-const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Montserrat:wght@800&display=swap'
-const font = (s, size) => `${s === 'Montserrat' ? 800 : 400} ${size}px "${s}"`
+const FONTS = ['Montserrat', 'Anton', 'Archivo Black', 'Bebas Neue', 'Poppins', 'Bangers']
+const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Bebas+Neue&family=Bangers&family=Poppins:wght@800&family=Montserrat:wght@800&display=swap'
+const font = (s, size) => `${s === 'Montserrat' || s === 'Poppins' ? 800 : 400} ${size}px "${s}"`
 
 function lines(ctx, words, max) {
   const out = [[]]
@@ -34,16 +34,44 @@ function groups(words) {
 // name: [box colour (null = outlined text), text colour]
 const HOOKS = { white: ['#fff', '#111'], black: ['#111', '#fff'], yellow: ['#ffe600', '#111'], red: ['#e11d48', '#fff'], outline: [null, '#fff'] }
 
-function draw(ctx, t, s, caps, imgs) {
-  ctx.clearRect(0, 0, W, H)
+// Caption styles. A line can override any of these; the override lives on its words (w.cap).
+export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50 } }
+const capStyle = (s, g) => ({ ...s, ...g[0].cap })
+const lineAt = (caps, t) => caps.findIndex((g, n) => t >= g[0].start && t < Math.min(g[g.length - 1].end + 0.3, caps[n + 1]?.[0].start ?? Infinity))
+// The single big word on screen, shrunk if it would not fit.
+function bigWord(ctx, t, c, g) {
+  const word = ([...g].reverse().find((w) => t >= w.start) || g[0]).word.toUpperCase()
+  ctx.font = font(c.font, c.size)
+  const size = Math.min(c.size, (c.size * (W - 80)) / ctx.measureText(word).width)
+  ctx.font = font(c.font, size)
+  return { word, size, width: ctx.measureText(word).width }
+}
+let FX
+// Letters show the video behind them, inverted and lifted towards white. The preview does it here;
+// for the export the letters go in a mask under the picture (y + H) and ffmpeg does the same sum.
+function invertWord(ctx, t, c, g, video) {
+  const x = (W * c.x) / 100, y = (H * c.y) / 100
+  const { word } = bigWord(ctx, t, c, g)
+  const paint = (target, dy) => { target.font = ctx.font; target.textAlign = 'center'; target.textBaseline = 'middle'; target.fillText(word, x, y + dy) }
+  if (!video) { ctx.fillStyle = '#fff'; paint(ctx, H); ctx.textAlign = 'left'; return }
+  FX = FX || Object.assign(document.createElement('canvas'), { width: W, height: H })
+  const f = FX.getContext('2d')
+  f.globalCompositeOperation = 'source-over'; f.globalAlpha = 1; f.fillStyle = '#fff'; f.fillRect(0, 0, W, H)
+  f.globalCompositeOperation = 'difference'; f.globalAlpha = 0.55; f.drawImage(video, 0, 0, W, H)
+  f.globalCompositeOperation = 'destination-in'; f.globalAlpha = 1; paint(f, 0)
+  ctx.drawImage(FX, 0, 0)
+}
+
+function draw(ctx, t, s, caps, imgs, video) {
+  ctx.clearRect(0, 0, W, ctx.canvas.height)
   ctx.textBaseline = 'middle'
   ctx.textAlign = 'left'
   ctx.lineJoin = 'round'
-  const text = (words, size, y, colour, box, edge = '#000') => {
-    ctx.font = font(s.font, size)
+  const text = (words, size, y, colour, box, edge = '#000', face = s.font, centre = W / 2) => {
+    ctx.font = font(face, size)
     lines(ctx, words, W - 140).forEach((line, i) => {
       const width = ctx.measureText(line.map((w) => w.word).join(' ')).width
-      let x = (W - width) / 2
+      let x = centre - width / 2
       const cy = y + i * size * 1.35
       if (box) { ctx.fillStyle = box; ctx.beginPath(); ctx.roundRect(x - 30, cy - size * 0.65, width + 60, size * 1.3, 24); ctx.fill() }
       for (const w of line) {
@@ -71,8 +99,11 @@ function draw(ctx, t, s, caps, imgs) {
     text(s.hook.trim().split(/\s+/).map((word) => ({ word })), s.hookSize, H * s.hookY / 100, () => HOOKS[s.hookStyle][1], HOOKS[s.hookStyle][0])
   }
   if (!s.subs) return
-  const i = caps.findIndex((g, n) => t >= g[0].start && t < Math.min(g[g.length - 1].end + 0.3, caps[n + 1]?.[0].start ?? Infinity))
-  if (i >= 0) text(caps[i], s.size, H * s.y / 100, (w) => (t >= w.start && t < w.end ? s.colour : '#fff'))
+  const i = lineAt(caps, t)
+  if (i < 0) return
+  const c = capStyle(s, caps[i])
+  if (c.preset === 'invert') invertWord(ctx, t, c, caps[i], video)
+  else text(caps[i], c.size, H * c.y / 100, (w) => (t >= w.start && t < w.end ? c.colour : '#fff'), undefined, '#000', c.font, (W * c.x) / 100)
 }
 
 // Drag a bar to move it, or its edge handles to resize. Times are seconds in the master.
@@ -87,9 +118,9 @@ export function loadImage(id) {
   return img.ready
 }
 export const defaultsFor = (clip) => ({ start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0, hookStyle: 'white',
-  items: [], audio: [], orig: 1, sync: 0, subs: true, y: 70, size: 76, colour: '#ffe600', font: 'Montserrat' })
+  items: [], audio: [], orig: 1, sync: 0, subs: true, preset: 'classic', x: 50, y: 70, size: 76, colour: '#ffe600', font: 'Montserrat' })
 // The parts of an edit that make up a Look (style and position only, never text or timing of your own content).
-export const LOOK_KEYS = ['font', 'size', 'y', 'colour', 'subs', 'hookStyle', 'hookY', 'hookSize', 'hookSecs', 'hookStart']
+export const LOOK_KEYS = ['preset', 'x', 'font', 'size', 'y', 'colour', 'subs', 'hookStyle', 'hookY', 'hookSize', 'hookSecs', 'hookStart']
 export const pickLook = (s) => Object.fromEntries(LOOK_KEYS.map((k) => [k, s[k]]))
 const captionsOf = (s, words) => groups(words.map((w, n) => ({ ...w, n })).filter((w) => w.end > s.start && w.start < s.end && w.word.trim())
   .map((w) => ({ ...w, word: w.word.trim(), start: Math.max(0, w.start - s.start), end: Math.min(w.end, s.end) - s.start })))
@@ -100,19 +131,22 @@ export async function renderStart(jobId, clip, s, words, say) {
   if (!document.getElementById('clip-fonts')) {
     document.head.append(Object.assign(document.createElement('link'), { id: 'clip-fonts', rel: 'stylesheet', href: FONT_CSS }))
   }
-  await document.fonts.load(font(s.font, 70))
-  if (!document.fonts.check(font(s.font, 70))) throw new Error('The font did not load. Try again.')
-  await Promise.all(s.items.filter((it) => it.asset).map((it) => loadImage(it.asset)))
   const caps = captionsOf(s, words)
+  for (const face of new Set([s.font, ...caps.map((g) => capStyle(s, g).font)])) {
+    await document.fonts.load(font(face, 70))
+    if (!document.fonts.check(font(face, 70))) throw new Error('A font did not load. Try again.')
+  }
+  const invert = s.subs && caps.some((g) => capStyle(s, g).preset === 'invert')
+  await Promise.all(s.items.filter((it) => it.asset).map((it) => loadImage(it.asset)))
   const length = s.end - s.start
   const marks = [...new Set([0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
     .filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
   const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
-  const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0 })
+  const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert })
   // Upload 8 at a time. Each lane has its own canvas so frames cannot mix.
   let next = 0, sent = 0
   await Promise.all(Array.from({ length: 8 }, async () => {
-    const c = Object.assign(document.createElement('canvas'), { width: W, height: H })
+    const c = Object.assign(document.createElement('canvas'), { width: W, height: invert ? H * 2 : H })
     while (next < durations.length) {
       const i = next++
       draw(c.getContext('2d'), marks[i] + durations[i] / 2, s, caps, IMGS)
@@ -251,6 +285,20 @@ export default function Editor({ jobId, clip }) {
   const press = (ev) => {
     const r = canvas.current.getBoundingClientRect(), v = video.current
     const px = ((ev.clientX - r.left) / r.width) * W, py = ((ev.clientY - r.top) / r.height) * H
+    const caps = captions(), t = v.currentTime - s.start, g = s.subs && caps[lineAt(caps, t)]
+    if (g) {
+      const c = capStyle(s, g), ctx = canvas.current.getContext('2d')
+      let width = W - 140, height = c.size * 2
+      if (c.preset === 'invert') { const b = bigWord(ctx, t, c, g); width = b.width; height = b.size * 1.2 } else { ctx.font = font(c.font, c.size); width = Math.min(width, ctx.measureText(g.map((w) => w.word).join(' ')).width) }
+      if (Math.abs(px - (W * c.x) / 100) < width / 2 && Math.abs(py - (H * c.y) / 100) < height / 2) {
+        v.pause(); setTool('subs'); setCapLine(g[0].n)
+        const x = ev.clientX, y = ev.clientY
+        const move = (m) => setCap({ x: clamp(c.x + ((m.clientX - x) / r.width) * 100, 0, 100), y: clamp(c.y + ((m.clientY - y) / r.height) * 100, 0, 100) }, g)
+        const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
+        addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up)
+        return
+      }
+    }
     const hit = [...s.items].reverse().find((it) => {
       if (v.currentTime < it.from || v.currentTime >= it.to) return false
       const img = imgs.current[it.asset]
@@ -332,6 +380,22 @@ export default function Editor({ jobId, clip }) {
     }))
   }
   const [zoom, setZoom] = useState(1)
+  const [capLine, setCapLine] = useState(null)   // first word of the picked line
+  const [scope, setScope] = useState('line')
+  const line = captions().find((g) => g.some((w) => w.n === capLine))
+  const oneLine = scope === 'line' && !!line
+  const cs = oneLine ? capStyle(s, line) : s
+  // Change one line, or all of them (which also clears that setting from every line).
+  const setCap = (change, g = line) => {
+    if (scope === 'line' && g) {
+      const ids = new Set(g.map((w) => w.n))
+      setWords((p) => p.map((w, i) => (ids.has(i) ? { ...w, cap: { ...w.cap, ...change } } : w)))
+    } else {
+      setS((p) => ({ ...p, ...change }))
+      setWords((p) => p.map((w) => (w.cap ? { ...w, cap: Object.fromEntries(Object.entries(w.cap).filter(([k]) => !(k in change))) } : w)))
+    }
+  }
+  const pickPreset = (id) => setCap({ preset: id, font: PRESETS[id].font, size: PRESETS[id].size, y: PRESETS[id].y })
 
   useEffect(() => {
     if (!document.getElementById('clip-fonts')) {
@@ -348,7 +412,7 @@ export default function Editor({ jobId, clip }) {
         syncAudio(v)
         if (timeRef.current) timeRef.current.textContent = `${fmt(Math.max(0, v.currentTime - s.start))} / ${fmt(s.end - s.start)}`
         playhead.current.style.left = `${(v.currentTime / total) * 100}%`
-        draw(canvas.current.getContext('2d'), Math.max(0, v.currentTime - s.start), s, caps, imgs.current)
+        draw(canvas.current.getContext('2d'), Math.max(0, v.currentTime - s.start), s, caps, imgs.current, v)
       }
       frame = requestAnimationFrame(loop)
     }
@@ -468,7 +532,7 @@ export default function Editor({ jobId, clip }) {
         <p className="text-xs text-muted">✂ starts a new line at that word. ⤒ joins a line to the one above. Drag the green bars on the timeline to retime.</p>
         {captions().map((g, i) => (
           <div key={g[0].n} className="flex flex-wrap items-center gap-1 rounded-md bg-paper3/60 p-1.5">
-            <button type="button" className="rounded bg-black/30 px-1.5 py-1 text-[11px] text-muted" title="jump here" onClick={() => { video.current.currentTime = s.start + g[0].start + 0.01 }}>{g[0].start.toFixed(1)}s</button>
+            <button type="button" className="rounded bg-black/30 px-1.5 py-1 text-[11px] text-muted" title="jump here" onClick={() => { setCapLine(g[0].n); video.current.currentTime = s.start + g[0].start + 0.01 }}>{g[0].start.toFixed(1)}s</button>
             {i > 0 && <button type="button" className="px-1 text-muted" title="join with line above" onClick={() => editWord(g[0].n, { br: false })}>⤒</button>}
             {g.map((w, k) => (
               <span key={w.n} className="flex items-center">
@@ -532,25 +596,45 @@ export default function Editor({ jobId, clip }) {
       </>)}
       {tool === 'subs' && (<>
         <label className="flex items-center justify-between text-sm text-ink">Show captions
-          <input type="checkbox" className="h-4 w-4 accent-orange-400" checked={s.subs} onChange={set('subs')} />
+          <input type="checkbox" className="h-4 w-4 accent-brass" checked={s.subs} onChange={set('subs')} />
         </label>
+        {cap('Change')}
+        <div className="grid grid-cols-2 gap-1 rounded-lg bg-black/30 p-1">
+          {[['line', 'This line'], ['all', 'All captions']].map(([v, name]) => (
+            <button key={v} type="button" onClick={() => setScope(v)} className={`rounded-md py-1.5 text-xs ${scope === v ? 'bg-[#24262b] text-ink' : 'text-muted'}`}>{name}</button>
+          ))}
+        </div>
+        {scope === 'line' && <p className="text-xs text-muted">{line ? `Editing: ${line.map((w) => w.word).join(' ')}` : 'Tap a caption to style just that line. Until then, changes apply to all.'}</p>}
+        {cap('Style')}
+        <div className="grid grid-cols-2 gap-2">
+          {Object.entries(PRESETS).map(([id, p]) => (
+            <button key={id} type="button" onClick={() => pickPreset(id)} style={{ fontFamily: p.font }}
+              className={`rounded-lg bg-black py-3 text-sm ${id === 'invert' ? 'uppercase text-sky-200' : 'text-ink'} ${cs.preset === id ? 'ring-1 ring-brass' : ''}`}>{p.name}</button>
+          ))}
+        </div>
         {cap('Font')}
         <div className="flex flex-wrap gap-2">
           {FONTS.map((f) => (
-            <button key={f} type="button" onClick={() => setS((p) => ({ ...p, font: f }))} style={{ fontFamily: f }}
-              className={`rounded-md bg-paper3 px-3 py-1.5 text-sm text-ink ${s.font === f ? 'ring-1 ring-brass' : ''}`}>{f}</button>
+            <button key={f} type="button" onClick={() => setCap({ font: f })} style={{ fontFamily: f }}
+              className={`rounded-md bg-[#1f2125] px-3 py-1.5 text-sm text-ink ${cs.font === f ? 'ring-1 ring-brass' : ''}`}>{f}</button>
           ))}
         </div>
-        {cap('Highlight colour')}
-        <div className="flex items-center gap-2">
-          {['#ffe600', '#ffffff', '#22d3ee', '#4ade80', '#f472b6', '#fb923c'].map((c) => (
-            <button key={c} type="button" aria-label={c} onClick={() => setS((p) => ({ ...p, colour: c }))}
-              className={`h-7 w-7 rounded-full border-2 ${s.colour === c ? 'border-white' : 'border-transparent'}`} style={{ background: c }} />
-          ))}
-          <input type="color" value={s.colour} onChange={set('colour')} aria-label="custom colour" className="h-7 w-7 rounded bg-transparent" />
-        </div>
-        {slider('Size', 'size', 50, 120)}
-        {slider('Height on screen', 'y', 15, 85)}
+        {cs.preset === 'classic' && (<>
+          {cap('Highlight colour')}
+          <div className="flex flex-wrap items-center gap-2">
+            {['#ffe600', '#ffffff', '#22d3ee', '#4ade80', '#f472b6', '#fb923c'].map((c) => (
+              <button key={c} type="button" aria-label={c} onClick={() => setCap({ colour: c })}
+                className={`h-7 w-7 rounded-full border-2 ${cs.colour === c ? 'border-white' : 'border-transparent'}`} style={{ background: c }} />
+            ))}
+            <input type="color" value={cs.colour} onChange={(ev) => setCap({ colour: ev.target.value })} aria-label="custom colour" className="h-7 w-7 rounded bg-transparent" />
+          </div>
+        </>)}
+        {[['Size', 'size', 40, 320], ['Left to right', 'x', 0, 100], ['Top to bottom', 'y', 0, 100]].map(([name, k, min, max]) => (
+          <label key={k} className="block text-xs text-ink2">{name}<span className="float-right text-muted">{Math.round(cs[k])}</span>
+            <input type="range" className="w-full accent-brass" min={min} max={max} value={cs[k]} onChange={(ev) => setCap({ [k]: Number(ev.target.value) })} />
+          </label>
+        ))}
+        {oneLine && line[0].cap && <button type="button" className={chip} onClick={() => setWords((p) => p.map((w, i) => (line.some((l) => l.n === i) ? { ...w, cap: undefined } : w)))}>Reset this line</button>}
       </>)}
       {tool === 'hook' && (<>
         {cap('Style')}
@@ -627,7 +711,7 @@ export default function Editor({ jobId, clip }) {
               selected={tool === 'hook'} onSelect={select('hook')} onDrag={dragHook} />)}
           {s.subs && track(<Subtitles size={12} />, 'Captions', captions().map((g) => (
             <Bar key={g[0].n} from={s.start + g[0].start} to={s.start + g[g.length - 1].end} total={total} label={g.map((w) => w.word).join(' ')} color="bg-emerald-600"
-              selected={tool === 'subs'} onSelect={select('subs')} onDrag={(part, d) => retime(g, part, d)} />)))}
+              selected={tool === 'subs'} onSelect={() => { setTool('subs'); setCapLine(g[0].n) }} onDrag={(part, d) => retime(g, part, d)} />)))}
           {track(<Scissors size={12} />, 'Clip', <Bar from={s.start} to={s.end} total={total} label="Clip" color="bg-sky-700" bg={clip.thumb}
             selected={tool === 'clip'} onSelect={select('clip')} onDrag={dragTrim} />)}
           {s.audio.map((a) => (
