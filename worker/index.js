@@ -48,6 +48,34 @@ async function readJson(env, key) {
   return r.json();
 }
 
+// A plain delete on B2 only hides a file, so every stored version is removed by its id.
+// A Worker may make only 50 requests at a time: work stops at the budget and the dashboard asks again.
+async function versions(env, prefix, tigris = false) {
+  const t = tigris || (!!env.ASSETS_BUCKET && prefix.startsWith('assets/'));
+  const query = t ? { 'list-type': '2', prefix } : { versions: '', prefix };
+  const r = await fetch(await presign(env, 'GET', '', { query, tigris: t }));
+  if (!r.ok) throw new Error(`Listing ${t ? 'Tigris' : 'B2'} failed (${r.status})`);
+  return [...(await r.text()).matchAll(/<(Contents|Version|DeleteMarker)>([\s\S]*?)<\/\1>/g)].map(([, kind, x]) => {
+    const tag = (n) => new RegExp(`<${n}>([^<]*)</${n}>`).exec(x)?.[1];
+    return { key: tag('Key'), version: tag('VersionId'), latest: tag('IsLatest') === 'true', marker: kind === 'DeleteMarker', size: Number(tag('Size') || 0), tigris: t };
+  });
+}
+async function erase(env, files, budget) {
+  // Hide markers go last, so an old version never comes back halfway through.
+  for (const f of [...files].sort((a, b) => a.marker - b.marker)) {
+    if (budget.left-- <= 0) return false;
+    const query = f.version && !f.tigris ? { versionId: f.version } : {};
+    const r = await fetch(await presign(env, 'DELETE', f.key, { tigris: f.tigris, query }), { method: 'DELETE' });
+    if (!r.ok && r.status !== 404) throw new Error(`Could not delete ${f.key} (${r.status}). Check that the storage key allows deleting.`);
+  }
+  return true;
+}
+async function wipe(env, prefix, budget, tigris) {
+  budget.left--;
+  const files = await versions(env, prefix, tigris);
+  return await erase(env, files, budget) && files.length < 1000;
+}
+
 // Job folders are named <date>-<time>-<GitHub run id>.
 async function listJobs(env) {
   const [{ workflow_runs: runs }, folders] = await Promise.all([
@@ -223,8 +251,7 @@ async function api(request, env, url) {
     const [, id, kind, file] = tr;
     if (file && method === 'GET') return proxyFile(request, env, `transcripts/${id}/transcript.txt`, `${kind}_transcript_${id.slice(0, 15)}.txt`);
     if (method === 'DELETE') {
-      for (const key of await list(env, `transcripts/${id}/`)) await fetch(await presign(env, 'DELETE', key), { method: 'DELETE' });
-      return json({ ok: true });
+      return json({ more: !await wipe(env, `transcripts/${id}/`, { left: 35 }) });
     }
     if (method === 'POST') {
       const clips = parseTimes((await request.json().catch(() => ({}))).times || '');
@@ -244,6 +271,7 @@ async function api(request, env, url) {
   const qd = /^\/queue\/(\d+)$/.exec(path);
   if (qd && method === 'DELETE') {
     await writeQueue(env, (await readQueue(env)).filter((i) => i.id !== qd[1]));
+    await wipe(env, `yt/${qd[1]}.mp4`, { left: 30 }, true);
     return json({ ok: true });
   }
 
@@ -291,7 +319,7 @@ async function api(request, env, url) {
     }
     const [, kind, id] = lib;
     if (method === 'DELETE' && id) {
-      await fetch(await presign(env, 'DELETE', kind === 'image' ? `assets/${id}.json` : `assets/audio/${id}`), { method: 'DELETE' });
+      await wipe(env, kind === 'image' ? `assets/${id}.json` : `assets/audio/${id}`, { left: 30 });
       delete names[id];
     } else {
       const body = await request.json().catch(() => ({}));
@@ -400,10 +428,37 @@ async function api(request, env, url) {
     return detail ? json(detail) : fail(404, 'No clips were saved for this job');
   }
   if (m && method === 'DELETE') {
-    for (const key of [...await list(env, `jobs/${m[1]}/`), ...await list(env, `edits/${m[1]}/`)]) {
-      await fetch(await presign(env, 'DELETE', key), { method: 'DELETE' });
+    const id = m[1], budget = { left: 34 };
+    const exported = await versions(env, `exports/${id}/`);
+    for (const file of exported) {
+      const n = /(\d+)\.mp4$/.exec(file.key)?.[1];
+      if (budget.left <= 0 || (n && !await wipe(env, `projects/${n}/`, budget)) || !await erase(env, [file], budget)) return json({ more: true });
     }
+    for (const prefix of [`exports/${id}/`, `edits/${id}/`, `jobs/${id}/`]) {
+      if (budget.left <= 0 || !await wipe(env, prefix, budget)) return json({ more: true });
+    }
+    await github(env, `/actions/runs/${id.split('-')[2]}`, { method: 'DELETE' }).catch(() => {});
     return json({ ok: true });
+  }
+  const dr = /^\/runs\/(\d+)$/.exec(path);
+  if (dr && method === 'DELETE') {
+    await github(env, `/actions/runs/${dr[1]}`, { method: 'DELETE' });
+    return json({ ok: true });
+  }
+  const areas = { sources: 'sources/', exports: 'exports/', projects: 'projects/', clips: 'jobs/', yt: 'yt/' };
+  if (path === '/storage' && method === 'GET') {
+    const names = Object.keys(areas).filter((a) => a !== 'yt' || hasTigris(env));
+    return json({ areas: await Promise.all(names.map(async (area) => {
+      const files = await versions(env, areas[area], area === 'yt');
+      return { area, count: files.length, bytes: files.reduce((n, f) => n + f.size, 0) };
+    })) });
+  }
+  const st = /^\/storage\/(sources|exports|projects|yt|hidden)$/.exec(path);
+  if (st && method === 'DELETE') {
+    const budget = { left: 35 };
+    if (st[1] !== 'hidden') return json({ more: !await wipe(env, areas[st[1]], budget, st[1] === 'yt') });
+    const old = (await versions(env, '')).filter((f) => f.marker || !f.latest);
+    return json({ more: !await erase(env, old, budget) });
   }
   return fail(404, 'Not found');
 }

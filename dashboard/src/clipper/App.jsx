@@ -18,6 +18,38 @@ const Head = ({ icon: Icon, title, children }) => (
   </div>
 )
 
+const drain = async (path) => { while ((await api(path, 'DELETE')).more); }
+const AREAS = { sources: ['Uploaded videos', 'Transcripts from uploads can no longer be cut.'], exports: ['Finished exports', 'Download links stop working.'],
+  projects: ['Export frames', 'Do not do this while an export is running.'], yt: ['YouTube downloads (Tigris)', 'Do not do this while a job is running.'],
+  clips: ['Clips', 'Delete these from their job on Home.'], hidden: ['Hidden leftovers on B2', 'Removes files already deleted or replaced.'] }
+function Storage({ onError }) {
+  const [rows, setRows] = useState(null)
+  const [busy, setBusy] = useState('')
+  const load = async () => {
+    setBusy('load')
+    try { setRows((await api('/storage')).areas) } catch (err) { onError(err) } finally { setBusy('') }
+  }
+  const empty = async (area) => {
+    if (!window.confirm(`${AREAS[area][0]}: delete for good? ${AREAS[area][1]}`)) return
+    setBusy(area)
+    try { await drain(`/storage/${area}`); await load() } catch (err) { onError(err); setBusy('') }
+  }
+  return (
+    <section className={CARD}>
+      <Head icon={Trash2} title="Storage"><button type="button" className={BTN} disabled={!!busy} onClick={load}>{busy === 'load' ? 'Checking' : 'Check storage'}</button></Head>
+      <div className="space-y-2 p-3">
+        {[...(rows || []), { area: 'hidden' }].map((r) => (
+          <div key={r.area} className="flex items-center gap-2 text-sm text-ink2">
+            <span className="grow">{AREAS[r.area][0]}</span>
+            {r.count !== undefined && <span className="text-xs text-muted">{r.count} files, {(r.bytes / 1e6).toFixed(1)} MB</span>}
+            {r.area !== 'clips' && <button type="button" className={BTN} disabled={!!busy} onClick={() => empty(r.area)}>{busy === r.area ? 'Deleting' : 'Empty'}</button>}
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
 function Login({ onDone }) {
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
@@ -201,7 +233,7 @@ function Transcript({ id, onCut, onGone, onError }) {
         <span className="text-sm text-ink2 grow">{kind} · {when(made)}</span>
         <a className={BTN} href={`/api/transcripts/${id}/file`}><Download size={14} /> transcript</a>
         <button className={BTN} onClick={() => setOpen(!open)}>paste times</button>
-        <button className={BIN} aria-label="delete transcript" onClick={() => window.confirm('Delete this transcript?') && api(`/transcripts/${id}`, 'DELETE').then(onGone, onError)}><Trash2 size={14} /></button>
+        <button className={BIN} aria-label="delete transcript" onClick={() => window.confirm('Delete this transcript?') && drain(`/transcripts/${id}`).then(onGone, onError)}><Trash2 size={14} /></button>
       </div>
       {open && (
         <>
@@ -319,8 +351,12 @@ export default function App() {
     try { setOpen(await api(`/jobs/${job.id}`)) } catch (err) { setOpen(null); report(err) }
   }
   const remove = async (job) => {
-    if (!window.confirm('Delete these clips from storage?')) return
-    try { await api(`/jobs/${job.id}`, 'DELETE'); setOpen(null); refresh() } catch (err) { report(err) }
+    if (!window.confirm(job.id ? 'Delete this job, its clips, edits and exports for good?' : 'Delete this failed job?')) return
+    try {
+      setNotice('Deleting')
+      await drain(job.id ? `/jobs/${job.id}` : `/runs/${job.run}`)
+      setOpen(null); setNotice(''); refresh()
+    } catch (err) { setNotice(''); report(err) }
   }
 
   const assets = hash === '#assets'
@@ -339,7 +375,7 @@ export default function App() {
         {notice && <p className="rounded-lg bg-[#1f2125] px-3 py-2 text-sm text-ok">{notice}</p>}
         {error && <p className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
         {assets ? (
-          <section className={CARD}><Head icon={ImageIcon} title="Assets" /><div className="p-4"><Library /></div></section>
+          <><section className={CARD}><Head icon={ImageIcon} title="Assets" /><div className="p-4"><Library /></div></section><Storage onError={report} /></>
         ) : (
           <div className="grid items-start gap-2 lg:grid-cols-[340px_minmax(0,1fr)]">
             <div className="min-w-0 space-y-2">
@@ -387,7 +423,7 @@ export default function App() {
                       <div className="mt-auto flex items-center justify-end gap-1">
                         {job.id && job.state === 'done' && <button className={`${BTN} mr-auto`} onClick={() => show(job)}><Play size={13} />Open clips</button>}
                         {job.queue && <button className={BIN} onClick={() => api(`/queue/${job.queue}`, 'DELETE').then(refresh, report)} aria-label="remove from queue"><Trash2 size={14} /></button>}
-                        {job.id && job.state !== 'running' && <button className={BIN} onClick={() => remove(job)} aria-label="delete job"><Trash2 size={14} /></button>}
+                        {!job.queue && (job.state === 'failed' || (job.id && job.state !== 'running')) && <button className={BIN} onClick={() => remove(job)} aria-label="delete job"><Trash2 size={14} /></button>}
                       </div>
                     </div>
                   ))}
