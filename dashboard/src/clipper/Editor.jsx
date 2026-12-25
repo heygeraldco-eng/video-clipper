@@ -5,9 +5,9 @@ import Library from './Library'
 
 // One draw function makes both the preview and the exported overlay, so they match.
 const W = 1080, H = 1920
-const FONTS = ['Montserrat', 'Anton', 'Archivo Black', 'Bebas Neue', 'Poppins', 'Bangers']
-const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Bebas+Neue&family=Bangers&family=Poppins:wght@800&family=Montserrat:wght@800&display=swap'
-const font = (s, size) => `${s === 'Montserrat' || s === 'Poppins' ? 800 : 400} ${size}px "${s}"`
+const FONTS = ['Montserrat', 'Anton', 'Archivo Black', 'Bebas Neue', 'Poppins', 'Bangers', 'Inter']
+const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Bebas+Neue&family=Bangers&family=Inter:ital,wght@0,800;1,800&family=Poppins:wght@800&family=Montserrat:wght@800&display=swap'
+const font = (s, size) => `${s === 'Montserrat' || s === 'Poppins' || s === 'Inter' ? 800 : 400} ${size}px "${s}"`
 
 function lines(ctx, words, max) {
   const out = [[]]
@@ -35,9 +35,45 @@ function groups(words) {
 const HOOKS = { white: ['#fff', '#111'], black: ['#111', '#fff'], yellow: ['#ffe600', '#111'], red: ['#e11d48', '#fff'], outline: [null, '#fff'] }
 
 // Caption styles. A line can override any of these; the override lives on its words (w.cap).
-export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50 } }
+export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50 }, reveal: { name: 'Word reveal', font: 'Inter', size: 72, y: 88 } }
 const capStyle = (s, g) => ({ ...s, ...g[0].cap })
 const lineAt = (caps, t) => caps.findIndex((g, n) => t >= g[0].start && t < Math.min(g[g.length - 1].end + 0.3, caps[n + 1]?.[0].start ?? Infinity))
+// "Word reveal": the line builds up as it is spoken. A new word comes in faded and small for
+// a moment (POP seconds), then full. One key word per line is bold italic.
+const POP = 0.1
+const keyWord = (c, g) => (g.find((w) => w.n === c.em) || g.reduce((a, b) => (b.word.length > a.word.length ? b : a))).n
+function revealLine(ctx, t, c, g) {
+  const key = keyWord(c, g), face = (w) => `${w.n === key ? 'italic ' : ''}${font(c.font, c.size)}`
+  const rows = [[]]
+  let used = 0
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle'
+  const gap = c.size * 0.26
+  for (const w of g) {
+    ctx.font = face(w)
+    const width = ctx.measureText(w.word).width
+    if (rows[rows.length - 1].length && used + gap + width > W - 120) { rows.push([]); used = 0 }
+    used += (rows[rows.length - 1].length ? gap : 0) + width
+    rows[rows.length - 1].push({ w, width })
+  }
+  // Places are fixed by the whole line, so words do not move as later ones appear.
+  rows.forEach((row, r) => {
+    let x = (W * c.x) / 100 - (row.reduce((a, o) => a + o.width, 0) + gap * (row.length - 1)) / 2
+    const y = (H * c.y) / 100 + (r - (rows.length - 1) / 2) * c.size * 1.25
+    for (const { w, width } of row) {
+      if (t >= w.start) {
+        const fresh = t < w.start + POP
+        ctx.save()
+        ctx.translate(x + width / 2, y); ctx.scale(fresh ? 0.75 : 1, fresh ? 0.75 : 1)
+        ctx.globalAlpha = fresh ? 0.45 : 1
+        ctx.font = face(w); ctx.fillStyle = '#fff'; ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = 12
+        ctx.fillText(w.word, -width / 2, 0)
+        ctx.restore()
+      }
+      x += width + gap
+    }
+  })
+}
+
 // The single big word on screen, shrunk if it would not fit.
 function bigWord(ctx, t, c, g) {
   const word = ([...g].reverse().find((w) => t >= w.start) || g[0]).word.toUpperCase()
@@ -46,8 +82,8 @@ function bigWord(ctx, t, c, g) {
   ctx.font = font(c.font, size)
   return { word, size, width: ctx.measureText(word).width }
 }
-let FX
-// Letters show the video behind them, inverted and lifted towards white. The preview does it here;
+let FX, SOFT
+// Letters show a softened copy of the video, inverted and lifted towards white. The preview does it here;
 // for the export the letters go in a mask under the picture (y + H) and ffmpeg does the same sum.
 function invertWord(ctx, t, c, g, video) {
   const x = (W * c.x) / 100, y = (H * c.y) / 100
@@ -55,9 +91,14 @@ function invertWord(ctx, t, c, g, video) {
   const paint = (target, dy) => { target.font = ctx.font; target.textAlign = 'center'; target.textBaseline = 'middle'; target.fillText(word, x, y + dy) }
   if (!video) { ctx.fillStyle = '#fff'; paint(ctx, H); ctx.textAlign = 'left'; return }
   FX = FX || Object.assign(document.createElement('canvas'), { width: W, height: H })
+  // A soft copy of the frame goes inside the letters, so video blocks and grain do not show.
+  SOFT = SOFT || Object.assign(document.createElement('canvas'), { width: W / 4, height: H / 4 })
+  const soft = SOFT.getContext('2d')
+  soft.filter = 'blur(3px)'; soft.drawImage(video, 0, 0, W / 4, H / 4)
   const f = FX.getContext('2d')
+  f.imageSmoothingQuality = 'high'
   f.globalCompositeOperation = 'source-over'; f.globalAlpha = 1; f.fillStyle = '#fff'; f.fillRect(0, 0, W, H)
-  f.globalCompositeOperation = 'difference'; f.globalAlpha = 0.55; f.drawImage(video, 0, 0, W, H)
+  f.globalCompositeOperation = 'difference'; f.globalAlpha = 0.45; f.drawImage(SOFT, 0, 0, W, H)
   f.globalCompositeOperation = 'destination-in'; f.globalAlpha = 1; paint(f, 0)
   ctx.drawImage(FX, 0, 0)
 }
@@ -103,6 +144,7 @@ function draw(ctx, t, s, caps, imgs, video) {
   if (i < 0) return
   const c = capStyle(s, caps[i])
   if (c.preset === 'invert') invertWord(ctx, t, c, caps[i], video)
+  else if (c.preset === 'reveal') revealLine(ctx, t, c, caps[i])
   else text(caps[i], c.size, H * c.y / 100, (w) => (t >= w.start && t < w.end ? c.colour : '#fff'), undefined, '#000', c.font, (W * c.x) / 100)
 }
 
@@ -139,7 +181,7 @@ export async function renderStart(jobId, clip, s, words, say) {
   const invert = s.subs && caps.some((g) => capStyle(s, g).preset === 'invert')
   await Promise.all(s.items.filter((it) => it.asset).map((it) => loadImage(it.asset)))
   const length = s.end - s.start
-  const marks = [...new Set([0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
+  const marks = [...new Set([0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end, ...(capStyle(s, g).preset === 'reveal' ? [w.start + POP] : [])]), g[g.length - 1].end + 0.3])]
     .filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
   const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
   const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert })
@@ -612,6 +654,12 @@ export default function Editor({ jobId, clip }) {
               className={`rounded-lg bg-black py-3 text-sm ${id === 'invert' ? 'uppercase text-sky-200' : 'text-ink'} ${cs.preset === id ? 'ring-1 ring-brass' : ''}`}>{p.name}</button>
           ))}
         </div>
+        {cs.preset === 'reveal' && oneLine && (<>
+          {cap('Key word')}
+          <div className="flex flex-wrap gap-2">
+            {line.map((w) => <button key={w.n} type="button" onClick={() => setCap({ em: w.n })} className={`${chip} ${keyWord(cs, line) === w.n ? 'ring-1 ring-brass' : ''}`}>{w.word}</button>)}
+          </div>
+        </>)}
         {cap('Font')}
         <div className="flex flex-wrap gap-2">
           {FONTS.map((f) => (
