@@ -10,6 +10,8 @@ TYPES = {
     "podcast": {"kind": "podcast"},
     "movie": {"kind": "movie", "shots": True, "bars": True},
     "tv": {"kind": "episode", "shots": True, "bars": True},
+    # live: quicker camera, and a webcam over gameplay gets its own layout.
+    "streamer": {"kind": "streamer", "shots": True, "live": True},
 }
 
 CURRENT = TYPES.get(os.environ.get("CONTENT_TYPE", ""), {})
@@ -20,6 +22,16 @@ if CURRENT.get("shots"):
     os.environ.setdefault("GENERAL_CONTENT_HEIGHT_RATIO", "0.36")
     import split_layout
     split_layout.detect_split_scenes = lambda *args, **kwargs: {}   # never stack two people
+if CURRENT.get("live"):
+    # Streamers move a lot: look for the face twice as often, believe a big move sooner,
+    # start following earlier and catch up faster. main.py reads these.
+    os.environ.setdefault("DETECT_STRIDE", "2")
+    os.environ.setdefault("JUMP_CONFIRM_FRAMES", "2")
+    os.environ.setdefault("CAMERA_SAFE_ZONE", "0.15")
+    os.environ.setdefault("CAMERA_CATCHUP", "0.08")
+    # Gameplay or a screen with a webcam on it: show the screen whole and the person enlarged.
+    import screencast_layout
+    screencast_layout.ENABLED = True
 EXTRA = ""   # gemini_worker.py adds this to the old picker's prompts; nothing to add now
 
 
@@ -74,6 +86,38 @@ def loudness(source, step=0.5):
     x = np.frombuffer(raw[:len(raw) // 2 * 2], dtype=np.int16).astype(float)
     size = int(8000 * step)
     return [float(20 * np.log10(np.sqrt(np.mean(x[i:i + size] ** 2)) + 1)) for i in range(0, len(x), size)]
+
+
+def movement(source, step=0.5):
+    """How much the picture changes in every half second."""
+    import numpy as np
+    w, h = 64, 36
+    proc = subprocess.Popen(["ffmpeg", "-v", "error", "-i", source, "-an", "-vf",
+                             f"fps={1 / step},scale={w}:{h},format=gray", "-f", "rawvideo", "-"],
+                            stdout=subprocess.PIPE)
+    out, last = [], None
+    while True:
+        raw = proc.stdout.read(w * h)
+        if len(raw) < w * h:
+            break
+        frame = np.frombuffer(raw, dtype=np.uint8).astype(np.int16)
+        out.append(0.0 if last is None else float(np.abs(frame - last).mean()))
+        last = frame
+    if proc.wait():
+        raise RuntimeError("could not read the picture")
+    return out
+
+
+def mark_action(rows, moves, step=0.5):
+    """Add [ACTION] to the lines where the picture moves far more than usual for this video."""
+    ordered = sorted(moves) or [0]
+    limit = max(ordered[len(ordered) // 2] * 1.5, ordered[int(len(ordered) * 0.85)], 4.0)
+    out = []
+    for start, end, text in rows:
+        part = moves[int(start / step):int(end / step) + 1]
+        busy = part and sum(v >= limit for v in part) >= max(2, 0.3 * len(part))
+        out.append((start, end, text + " [ACTION]" if busy else text))
+    return out
 
 
 def timed_lines(sents, levels, step=0.5):

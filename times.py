@@ -56,10 +56,17 @@ def transcribe(video, kind):
     if kind == "podcast":
         rows = [(a, b, t) for a, b, t in sents]
         prompt = selector.PODCAST_PROMPT
-    else:   # movies and TV also get the loud moments marked
+    else:   # movies, TV and streams also get the loud moments marked
         lines = content_types.timed_lines(sents, content_types.loudness(video)).split("\n")
         rows = [(float(m[1]), float(m[2]), m[3]) for m in (re.match(r"\[([\d.]+)-([\d.]+)\] (.*)", l) for l in lines) if m]
-        prompt = selector.MOVIE_PROMPT.replace("{movie or episode}", "movie" if kind == "movie" else "episode")
+        if kind == "streamer":
+            prompt = selector.STREAMER_PROMPT
+            try:
+                rows = content_types.mark_action(rows, content_types.movement(video))
+            except Exception as e:   # the transcript is still useful without these marks
+                print(f"No movement marks ({type(e).__name__}: {e})")
+        else:
+            prompt = selector.MOVIE_PROMPT.replace("{movie or episode}", "movie" if kind == "movie" else "episode")
     words = [w for seg in transcript.get("segments", []) for w in seg.get("words") or []]
     rows = short_lines(rows, words)
     body = "\n".join(f"[{clock(a)} - {clock(b)}] {t}" for a, b, t in rows)

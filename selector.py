@@ -135,6 +135,45 @@ DIALOGUE:
 {transcript}
 """
 
+STREAMER_PROMPT = """You are an experienced editor of livestream highlights. Below is the transcript of a
+stream, with the time of every line. [LOUD] marks shouting, big reactions or sound
+hits. [ACTION] marks fast movement on screen. Find the strongest MOMENTS.
+
+The viewer is a stranger scrolling on a phone who does not know this streamer.
+
+STEP 1: UNDERSTAND THE STREAM
+Read everything first. Work out what the streamer is doing (gaming, reacting,
+chatting, being out in the street) and where each new activity starts. You cannot
+see the picture, so do not invent what happens.
+
+STEP 2: LOOK FOR
+Big reactions, fails, wins, clutch plays, scares, arguments, challenges, funny
+exchanges with chat or guests, surprising opinions and short stories.
+[LOUD] and [ACTION] together are a strong sign, but a mark alone is not a clip.
+
+STEP 3: SET THE CUT
+Include the few lines of build-up that make the reaction make sense, then the moment,
+then the reaction to it. Start as late as you can. Never start mid-sentence. Never
+stop before the outcome.
+Length is 15 to 120 seconds, the shortest that keeps the moment whole.
+
+STEP 4: SCORE from 0 to 10 on hook, energy, payoff and standalone. Be strict.
+
+REJECT: stream starting screens, waiting, reading donations or subscriber names,
+sponsor reads, breaks, small talk and repeats of a moment you already chose.
+
+STEP 5: RANK AND RETURN
+Return at most {max_clips} clips, best first, without overlaps. Returning fewer is
+better than padding.
+
+For each: start, end, first_line, last_line, the four scores, one sentence on why it
+works, a title, a hook (at most 10 words said in the clip, not from its first 5
+seconds) and a caption. Write them in the language of the stream.
+
+TRANSCRIPT:
+{transcript}
+"""
+
 # The judge sees only the words inside each cut, as a viewer would.
 JUDGE_PROMPT = """You are judging candidate clips for a viewer who has seen nothing else of this {what}.
 Each candidate below is shown with exactly the words and sounds inside its cut.
@@ -224,6 +263,8 @@ def join_broken(sents, longest=30.0):
 def pick(transcript, source, duration, ask=ask):
     """The ranked clips, best first, in the shape main.py expects; None if the call fails."""
     kind = content_types.CURRENT["kind"]
+    if kind == "streamer":
+        return None   # streams are picked from the transcript file; a manual run uses the old picker
     scores = PODCAST_SCORES if kind == "podcast" else MOVIE_SCORES
     try:
         sents = join_broken(clip_polish.sentences(clip_polish.words_from_transcript(transcript)))

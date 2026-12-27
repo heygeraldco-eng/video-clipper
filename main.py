@@ -160,7 +160,9 @@ class SmoothedCameraman:
              
         # Safe Zone: 20% of the video width
         # As long as the target is within this zone relative to current center, DO NOT MOVE.
-        self.safe_zone_radius = self.crop_width * 0.25
+        self.safe_zone_radius = self.crop_width * float(os.environ.get("CAMERA_SAFE_ZONE", "0.25"))
+        # Above 0, the camera also closes this share of the gap every frame (streamers).
+        self.catchup = float(os.environ.get("CAMERA_CATCHUP", "0"))
 
         # A target that teleports further than the safe zone in one detection is
         # far more often a detector error — a second face, a false positive, a
@@ -259,6 +261,7 @@ class SmoothedCameraman:
                     speed = 15.0 # Fast re-frame
                 else:
                     speed = 3.0  # Slow, steady pan
+                speed = max(speed, abs(diff) * self.catchup)
                 
                 self.current_center_x += direction * speed
                 
