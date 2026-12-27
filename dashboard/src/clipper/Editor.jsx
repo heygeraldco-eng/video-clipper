@@ -3,6 +3,8 @@ import { Download, Home, Image as ImageIcon, Layers, Maximize, Music, Pause, Pla
 import { api, upload } from './api'
 import Library from './Library'
 import Timeline from './Timeline'
+import Clips from './Clips'
+import { SeqPlayer, normalise, withParts, lengthOf, offsets, splitPart, partAt, urlOf, uid } from './sequence'
 import TextPanel, { TextStyles } from './TextPanel'
 import { drawText, textMarks, loadTextFonts } from './textfx'
 
@@ -324,14 +326,21 @@ export const defaultsFor = (clip) => ({ start: clip.in, end: clip.out, hook: cli
 // The parts of an edit that make up a Look (style and position only, never text or timing of your own content).
 export const LOOK_KEYS = ['preset', 'x', 'font', 'size', 'y', 'colour', 'ink', 'glow', 'subs', 'hookStyle', 'hookY', 'hookSize', 'hookSecs', 'hookStart']
 export const pickLook = (s) => Object.fromEntries(LOOK_KEYS.map((k) => [k, s[k]]))
-const layerCaps = (s, words, layer) => groups(words.map((w, n) => ({ ...w, n })).filter((w) => (w.layer || 0) === layer).sort((a, b) => a.start - b.start).filter((w) => w.end > s.start && w.start < s.end && w.word.trim())
-  .map((w) => ({ ...w, word: w.word.trim(), start: Math.max(0, w.start - s.start), end: Math.min(w.end, s.end) - s.start })))
+// Words of one piece, moved to where the piece sits in the finished video. n is the place in the full list.
+const layerCaps = (s, words, layer) => {
+  const at = offsets(s.parts)
+  return s.parts.flatMap((p, i) => groups(words.map((w, n) => ({ ...w, n }))
+    .filter((w) => (w.src || 'main') === p.src && (w.layer || 0) === layer && w.word.trim() && (w.start + w.end) / 2 >= p.in && (w.start + w.end) / 2 < p.out)
+    .sort((a, b) => a.start - b.start)
+    .map((w) => ({ ...w, word: w.word.trim(), max: p.dur, start: at[i] + Math.max(0, w.start - p.in), end: at[i] + Math.min(w.end, p.out) - p.in }))))
+}
 
 const captionsOf = (s, words) => [0, 1, 2].flatMap((l) => layerCaps(s, words, l))
 
 // Draws every overlay picture, uploads them and starts the render on GitHub. Returns the export id.
-export async function renderStart(jobId, clip, s, words, say) {
+export async function renderStart(jobId, clip, edit, words, say) {
   say('Preparing')
+  const s = normalise(edit, jobId, clip)
   if (!document.getElementById('clip-fonts')) {
     document.head.append(Object.assign(document.createElement('link'), { id: 'clip-fonts', rel: 'stylesheet', href: FONT_CSS }))
   }
@@ -355,7 +364,8 @@ export async function renderStart(jobId, clip, s, words, say) {
   let marks = tidy([...base, ...moving])
   if (marks.length > 901) marks = tidy(base)
   const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
-  const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: s.start, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert })
+  const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: 0, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert,
+    parts: s.parts.map((p) => ({ job: p.job, clip: p.clip, own: p.own, in: p.in, out: p.out, fill: !!p.fill })) })
   // Upload 8 at a time. Each lane has its own canvas so frames cannot mix.
   let next = 0, sent = 0
   await Promise.all(Array.from({ length: 8 }, async () => {
@@ -411,7 +421,9 @@ export default function Editor({ jobId, clip }) {
   const call = api
   const video = useRef(null)
   const canvas = useRef(null)
-  const [s, setS] = useState(defaultsFor(clip))
+  const [s, setS] = useState(() => normalise(defaultsFor(clip), jobId, clip))
+  const [player] = useState(() => new SeqPlayer())
+  video.current = player
   const [words, setWords] = useState(clip.words || [])
   const [status, setStatus] = useState('')
   const [link, setLink] = useState('')
@@ -422,8 +434,8 @@ export default function Editor({ jobId, clip }) {
   const pending = useRef(null)
   const [saved, setSaved] = useState('loading')
   const path = `/edits/${jobId}/${clip.id}`
-  const total = clip.master_duration
-  const length = s.end - s.start
+  const total = s.end   // the finished video
+  const length = s.end
 
   const save = (snap) => {
     pending.current = null
@@ -447,7 +459,7 @@ export default function Editor({ jobId, clip }) {
   }
   useEffect(() => {
     call(path).then(({ edit }) => {
-      const next = { s: { ...s, ...edit?.s }, words: edit?.words || words }
+      const next = { s: normalise({ ...defaultsFor(clip), ...edit?.s }, jobId, clip), words: edit?.words || words }
       setS(next.s); setWords(next.words)
       hist.current = { list: [JSON.stringify(next)], i: 0 }
       loaded.current = true; setSaved('saved')
@@ -463,12 +475,48 @@ export default function Editor({ jobId, clip }) {
     return () => clearTimeout(timer)
   }, [s, words])
 
-  const dragTrim = (part, d, a, b) => setS((p) => {
-    if (part === 'from') return { ...p, start: clamp(a + d, 0, p.end - 3) }
-    if (part === 'to') return { ...p, end: clamp(b + d, p.start + 3, total) }
-    const start = clamp(a + d, 0, total - (b - a))
-    return { ...p, start, end: clamp(start + b - a, 0, total) }
+  const changeParts = (next) => setS((p) => withParts(p, typeof next === 'function' ? next(p.parts) : next))
+  const [partId, setPartId] = useState(null)
+  const part = s.parts.find((p) => p.id === partId)
+  // Edge drags trim a piece; dragging the middle moves it to another place in the order.
+  const dragPart = (p) => (edge, d, a, b) => {
+    const tidy = (v) => Math.round(v * 100) / 100
+    let next
+    if (edge === 'from') next = s.parts.map((o) => (o.id === p.id ? { ...o, in: tidy(Math.min(Math.max(p.in + d, 0), p.out - 0.3)) } : o))
+    else if (edge === 'to') next = s.parts.map((o) => (o.id === p.id ? { ...o, out: tidy(Math.max(Math.min(p.out + d, p.dur), p.in + 0.3)) } : o))
+    else {
+      const rest = s.parts.filter((o) => o.id !== p.id), at = offsets(rest), mid = (a + b) / 2 + d - (b - a) / 2
+      const k = rest.findIndex((o, i) => mid < at[i] + (o.out - o.in) / 2)
+      next = [...rest]
+      next.splice(k < 0 ? rest.length : k, 0, p)
+    }
+    setS(withParts(s, next))
+  }
+  // A second copy of a file gets its own captions, so editing one does not change the other.
+  const copyOf = (src, list) => { const id = uid(); setWords((w) => [...w, ...list.map((o) => ({ ...o, src: id }))]); return id }
+  const duplicatePart = (p) => {
+    const src = copyOf(p.src, words.filter((w) => (w.src || 'main') === p.src)), nid = uid()
+    changeParts((parts) => parts.flatMap((o) => (o.id === p.id ? [o, { ...o, id: nid, src }] : [o])))
+    return nid
+  }
+  const addPart = ({ words: found = [], ...info }) => {
+    const t = player.currentTime, src = copyOf(null, found), id = uid()
+    // It goes in at the playhead: the piece there is split unless the playhead is at one of its ends.
+    changeParts((parts) => {
+      const cut = splitPart(parts, t) || parts
+      const i = t >= lengthOf(parts) - 0.2 ? cut.length : partAt(cut, t + 0.2)
+      return [...cut.slice(0, i), { ...info, id, src }, ...cut.slice(i)]
+    })
+    setPartId(id)
+  }
+  const cutAt = (side) => changeParts((parts) => {
+    const t = player.currentTime, cut = splitPart(parts, t)
+    if (!cut) return parts
+    const i = partAt(cut, t + 0.01)
+    return cut.filter((_, k) => k !== (side === 'before' ? i - 1 : i))
   })
+  const removePart = (id) => changeParts((parts) => (parts.length > 1 ? parts.filter((p) => p.id !== id) : parts))
+  const resetParts = () => changeParts([{ id: 'p0', src: 'main', job: jobId, clip: clip.id, in: clip.in, out: clip.out, dur: clip.master_duration, name: 'Clip' }])
   const dragHook = (part, d, a, b) => setS((p) => {
     const x = a - p.start, y = b - p.start, len = p.end - p.start
     if (part === 'move') return { ...p, hookStart: clamp(x + d, 0, len - p.hookSecs) }
@@ -488,7 +536,7 @@ export default function Editor({ jobId, clip }) {
   const editItem = (id, change) => setS((p) => ({ ...p, items: p.items.map((it) => (it.id === id ? { ...it, ...change } : it)) }))
   const addItem = (extra) => {
     const at = video.current.currentTime
-    const from = clamp(at >= s.start && at < s.end - 0.5 ? at : s.start, 0, total)
+    const from = clamp(at < s.end - 0.5 ? at : 0, 0, total)
     const it = { id: `${Date.now()}`, x: 50, y: 45, rot: 0, from, to: clamp(from + 3, 0, s.end), ...extra }
     setS((p) => ({ ...p, items: [...p.items, it] })); setPicked(it.id)
   }
@@ -586,11 +634,12 @@ export default function Editor({ jobId, clip }) {
   const retime = (g, part, d) => {
     const first = g[0].n, last = g[g.length - 1].n, ids = new Set(g.map((w) => w.n))
     const a = words[first], b = words[last]
-    if (part === 'move') d = Math.min(Math.max(d, -a.start), total - b.end)
+    const max = g[0].max
+    if (part === 'move') d = Math.min(Math.max(d, -a.start), max - b.end)
     setWords(words.map((w, i) => {
       if (part === 'move') return ids.has(i) ? { ...w, start: w.start + d, end: w.end + d } : w
       if (part === 'from' && i === first) return { ...w, start: clamp(a.start + d, 0, a.end - 0.1) }
-      if (part === 'to' && i === last) return { ...w, end: clamp(b.end + d, b.start + 0.1, total) }
+      if (part === 'to' && i === last) return { ...w, end: clamp(b.end + d, b.start + 0.1, max) }
       return w
     }))
   }
@@ -623,11 +672,12 @@ export default function Editor({ jobId, clip }) {
     const loop = () => {
       const v = video.current
       if (v && canvas.current) {
-        if (!v.paused && v.currentTime >= s.end) { v.pause(); v.currentTime = s.start }
+        v.setParts(s.parts)
+        v.tick()
         syncAudio(v)
         if (timeRef.current) timeRef.current.textContent = `${fmt(Math.max(0, v.currentTime - s.start))} / ${fmt(s.end - s.start)}`
         playhead.current.style.left = `${(v.currentTime / total) * 100}%`
-        draw(canvas.current.getContext('2d'), Math.max(0, v.currentTime - s.start), s, caps, imgs.current, v)
+        draw(canvas.current.getContext('2d'), v.currentTime, s, caps, imgs.current, v.el)
       }
       frame = requestAnimationFrame(loop)
     }
@@ -657,17 +707,19 @@ export default function Editor({ jobId, clip }) {
   const [tool, setTool] = useState('clip')
   const [sheet, setSheet] = useState(false)   // phone: tool panel replaces the timeline while open
   const [playing, setPlaying] = useState(false)
+  player.onstate = setPlaying
+  useEffect(() => () => player.pause(), [])
   const busy = /^(Preparing|Uploading|Rendering)/.test(status)
   const field = 'w-full rounded-lg border border-[#2a2d32] bg-[#1f2125] px-2 py-1.5 text-sm text-ink outline-none focus:border-brass'
   const chip = 'inline-flex items-center justify-center gap-1.5 rounded-md bg-[#1f2125] px-3 py-1.5 text-xs text-ink2 hover:bg-white/10 disabled:opacity-40'
   const cap = (t) => <p className="pt-2 text-xs font-semibold text-ink">{t}</p>
-  const TOOLS = [['clip', 'Clip', Scissors], ['media', 'Media', ImageIcon], ['audio', 'Audio', Music], ['text', 'Text', Type], ['subs', 'Captions', Subtitles], ['hook', 'Hook', Zap], ['looks', 'Looks', Sparkles]]
+  const TOOLS = [['clip', 'Video', Scissors], ['media', 'Media', ImageIcon], ['audio', 'Audio', Music], ['text', 'Text', Type], ['subs', 'Captions', Subtitles], ['hook', 'Hook', Zap], ['looks', 'Looks', Sparkles]]
   const pick = (id) => { setTool(id); setSheet(true) }
   const select = (id, itemId) => () => { setTool(id); if (itemId) setPicked(itemId) }
   const togglePlay = () => {
     const v = video.current
     if (!v) return
-    if (v.paused) { if (v.currentTime < s.start || v.currentTime >= s.end - 0.05) v.currentTime = s.start; v.play() } else v.pause()
+    if (v.paused) v.play(); else v.pause()
   }
   useEffect(() => {
     const key = (ev) => {
@@ -724,9 +776,8 @@ export default function Editor({ jobId, clip }) {
   const panel = (
     <div className="space-y-3">
       {tool === 'clip' && (<>
-        <img src={clip.thumb} alt="" className="mx-auto max-h-48 rounded-lg" />
-        <p className="text-sm text-ink">{clip.title}</p>
-        <p className="text-xs text-muted">{length.toFixed(1)} s. Trim it on the timeline, or use the settings in the inspector.</p>
+        <p className="text-xs text-muted">{s.parts.length} piece{s.parts.length > 1 ? 's' : ''}, {length.toFixed(1)} s. New videos go in at the playhead.</p>
+        <Clips onAdd={addPart} />
       </>)}
       {tool === 'media' && (<>
         <Library kind="image" onPick={addImage} />
@@ -776,13 +827,23 @@ export default function Editor({ jobId, clip }) {
   const inspector = (
     <div className="space-y-3">
       {tool === 'clip' && (<>
-        <p className="text-sm text-ink">Clip length <b>{length.toFixed(1)} s</b></p>
-        <p className="text-xs text-muted">{s.start.toFixed(1)} s of spare footage before the clip, {(total - s.end).toFixed(1)} s after. Drag the ends of the Clip bar on the timeline to trim or extend.</p>
+        <p className="text-sm text-ink">Video length <b>{length.toFixed(1)} s</b></p>
+        <p className="text-xs text-muted">On the Video track: drag a piece to reorder it, or drag its white ends to trim or bring footage back. S splits at the playhead.</p>
         <div className="grid grid-cols-2 gap-2">
-          <button type="button" className={chip} onClick={() => setS((p) => ({ ...p, start: clamp(video.current.currentTime, 0, p.end - 3) }))}>Start here</button>
-          <button type="button" className={chip} onClick={() => setS((p) => ({ ...p, end: clamp(video.current.currentTime, p.start + 3, total) }))}>End here</button>
+          <button type="button" className={chip} onClick={() => cutAt('before')}>Cut before playhead</button>
+          <button type="button" className={chip} onClick={() => cutAt('after')}>Cut after playhead</button>
         </div>
-        <button type="button" className={`${chip} w-full`} onClick={() => setS((p) => ({ ...p, start: clip.in, end: clip.out }))}>Reset to the picked cut</button>
+        {part && (
+          <div className="space-y-2 rounded-lg bg-[#1f2125]/60 p-3">
+            <p className="truncate text-xs text-ink">{part.name}</p>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={chip} onClick={() => changeParts((parts) => parts.map((o) => (o.id === part.id ? { ...o, fill: !o.fill } : o)))}>{part.fill ? 'Show the whole picture' : 'Fill the screen'}</button>
+              <button type="button" className={chip} onClick={() => setPartId(duplicatePart(part))}>Duplicate</button>
+              <button type="button" className={`${chip} !text-danger`} disabled={s.parts.length < 2} onClick={() => removePart(part.id)}><Trash2 size={13} />Delete</button>
+            </div>
+          </div>
+        )}
+        <button type="button" className={`${chip} w-full`} onClick={resetParts}>Reset to the picked cut</button>
         {cap('Fix lip sync')}
         {slider('Voice delay (ms)', 'sync', -500, 500, 10)}
         <p className="text-xs text-muted">Applied when you export, not in this preview. If the mouth lags behind the voice, move it right; if the mouth is ahead, move it left. Try 100 first.</p>
@@ -886,15 +947,13 @@ export default function Editor({ jobId, clip }) {
   const [muted, setMuted] = useState(false)   // preview only, never changes the export
   const stage = useRef(null)
   const seek = (t) => { if (video.current) video.current.currentTime = Math.min(Math.max(t, 0), total) }
-  const trimStart = () => setS((p) => ({ ...p, start: clamp(video.current.currentTime, 0, p.end - 3) }))
-  const trimEnd = () => setS((p) => ({ ...p, end: clamp(video.current.currentTime, p.start + 3, total) }))
   const selItem = (tool === 'text' && item?.type === 'text') || (tool === 'media' && item?.type === 'image')
   const selAudio = tool === 'audio' && s.audio.some((a) => a.id === picked)
   const selHook = tool === 'hook' && s.hook.trim()
   const remove = () => setS((p) => (selItem ? { ...p, items: p.items.filter((it) => it.id !== picked) }
     : selAudio ? { ...p, audio: p.audio.filter((a) => a.id !== picked) }
       : selHook ? { ...p, hook: '' } : p))
-  const TITLES = { clip: ['Clip', 'Your cut'], media: ['Media', 'Images on top of the video'], audio: ['Audio', 'Music and sound effects'], text: ['Text', 'Titles and labels'], subs: ['Captions', 'Edit the words and lines'], hook: ['Hook', 'The opening headline'], looks: ['Looks', 'Saved styles'] }
+  const TITLES = { clip: ['Video', 'Cut, reorder and add clips'], media: ['Media', 'Images on top of the video'], audio: ['Audio', 'Music and sound effects'], text: ['Text', 'Titles and labels'], subs: ['Captions', 'Edit the words and lines'], hook: ['Hook', 'The opening headline'], looks: ['Looks', 'Saved styles'] }
   const card = 'min-h-0 overflow-hidden rounded-xl border border-[#222428] bg-[#17181b]'
   const icon = (label, Icon, onClick, disabled) => (
     <button type="button" aria-label={label} title={label} onClick={onClick} disabled={disabled}
@@ -903,7 +962,9 @@ export default function Editor({ jobId, clip }) {
   const divider = <span className="h-5 w-px shrink-0 bg-[#2a2d32]" />
 
   const timeline = (
-    <Timeline {...{ s, setS, words, setWords, total, zoom, setZoom, video, playhead, step, retime, dragTrim, dragHook, dragItem, dragAudio }}
+    <Timeline {...{ s, setS, words, setWords, total, zoom, setZoom, video, playhead, step, retime, dragPart, dragHook, dragItem, dragAudio, changeParts, duplicatePart, removePart }}
+      pickPart={(id) => { setTool('clip'); setPartId(id) }}
+      addClip={() => pick('clip')}
       caps={captions()}
       pick={(id, itemId) => select(id, itemId)()}
       pickCap={(n) => { setTool('subs'); setCapLine(n) }}
@@ -959,15 +1020,16 @@ export default function Editor({ jobId, clip }) {
               {heading('Player')}
               <div ref={stage} className="flex min-h-0 grow justify-center bg-[#0f1012] p-2">
                 <div className="relative bg-black" style={{ height: '100%', aspectRatio: '9 / 16', maxWidth: '100%' }}>
-                  <video ref={video} src={clip.video} playsInline muted={muted} className="absolute inset-0 h-full w-full"
-                    onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
-                    onLoadedMetadata={(ev) => { ev.target.currentTime = s.start }} />
+                  {[...new Set(s.parts.map(urlOf))].map((url) => (
+                    <video key={url} ref={(el) => player.attach(url, el)} src={url} playsInline preload="auto" muted={muted} className="absolute inset-0 h-full w-full opacity-0"
+                      onLoadedMetadata={() => player.go(player.currentTime)} />
+                  ))}
                   <canvas ref={canvas} width={W} height={H} className="absolute inset-0 h-full w-full cursor-pointer touch-none" onPointerDown={press} />
                 </div>
               </div>
               <div className="flex shrink-0 items-center justify-center gap-2 border-t border-[#222428] px-2 py-1.5">
                 <span ref={timeRef} className="mr-auto whitespace-nowrap font-mono text-xs text-ink2">0:00 / {fmt(length)}</span>
-                {icon('Go to start', SkipBack, () => seek(s.start))}
+                {icon('Go to start', SkipBack, () => seek(0))}
                 <button type="button" aria-label={playing ? 'Pause' : 'Play'} onClick={togglePlay} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#24262b] text-ink hover:bg-white/15">
                   {playing ? <Pause size={16} /> : <Play size={16} />}
                 </button>

@@ -20,6 +20,7 @@ const Head = ({ icon: Icon, title, children }) => (
 
 const drain = async (path) => { while ((await api(path, 'DELETE')).more); }
 const AREAS = { sources: ['Uploaded videos', 'Transcripts from uploads can no longer be cut.'], exports: ['Finished exports', 'Download links stop working.'],
+  own: ['Videos added in the editor', 'Edits that use them can no longer play or export.'],
   projects: ['Export frames', 'Do not do this while an export is running.'], yt: ['YouTube downloads (Tigris)', 'Do not do this while a job is running.'],
   clips: ['Clips', 'Delete these from their job on Home.'], hidden: ['Hidden leftovers on B2', 'Removes files already deleted or replaced.'] }
 function Storage({ onError }) {
