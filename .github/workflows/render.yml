@@ -11,7 +11,7 @@ on:
 jobs:
   render:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     env:
       AWS_ACCESS_KEY_ID: ${{ secrets.B2_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.B2_APPLICATION_KEY }}
@@ -32,8 +32,36 @@ jobs:
       - name: Fetch, render, upload
         run: |
           aws s3 cp "s3://$BUCKET/projects/$ID/" work --recursive --endpoint-url "$ENDPOINT"
-          aws s3 cp "s3://$BUCKET/jobs/$JOB/$CLIP/master.mp4" work/master.mp4 --endpoint-url "$ENDPOINT"
           cd work
+          if [ -f parts.txt ]; then
+            # Join the pieces of the video track. Sound stays uncompressed until the final render, so the joins do not click or drift.
+            N=0; FPS=""
+            : > join.txt
+            while read -r KEY IN LEN FILL <&3; do
+              F="src_$(echo "$KEY" | tr '/' '_')"
+              [ -f "$F" ] || aws s3 cp "s3://$BUCKET/$KEY" "$F" --endpoint-url "$ENDPOINT"
+              [ -n "$FPS" ] || FPS=$(ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of csv=p=0 "$F" | head -1)
+              if [ "$FILL" = "1" ]; then
+                FIT="scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
+              else
+                FIT="scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2"
+              fi
+              SOUND=0:a:0; EXTRA=()
+              if [ -z "$(ffprobe -v error -select_streams a:0 -show_entries stream=index -of csv=p=0 "$F")" ]; then
+                EXTRA=(-f lavfi -i anullsrc=r=48000:cl=stereo); SOUND=1:a:0
+              fi
+              N=$((N+1))
+              ffmpeg -nostdin -v error -ss "$IN" -t "$LEN" -i "$F" "${EXTRA[@]}" -map 0:v:0 -map "$SOUND" -t "$LEN" \
+                -vf "$FIT,setsar=1,fps=$FPS,format=yuv420p" -af "aresample=48000,aformat=channel_layouts=stereo,apad" \
+                -c:v libx264 -preset veryfast -crf 14 -c:a pcm_s16le "seg_$N.mkv"
+              echo "file 'seg_$N.mkv'" >> join.txt
+            done 3< parts.txt
+            ffmpeg -nostdin -v error -f concat -i join.txt -c copy master.mkv
+            SOURCE=master.mkv
+          else
+            aws s3 cp "s3://$BUCKET/jobs/$JOB/$CLIP/master.mp4" master.mp4 --endpoint-url "$ENDPOINT"
+            SOURCE=master.mp4
+          fi
           read -r START LENGTH < trim.txt
           SOUNDS=()
           while read -r A; do
@@ -46,7 +74,7 @@ jobs:
             fi
             SOUNDS+=(-i "a_$A")
           done < audio.txt
-          ffmpeg -v error -ss "$START" -i master.mp4 -f concat -i list.txt "${SOUNDS[@]}" \
+          ffmpeg -v error -ss "$START" -i "$SOURCE" -f concat -i list.txt "${SOUNDS[@]}" \
             -filter_complex "$(cat filter.txt)" -map "[v]" -map "$(cat amap.txt)" -t "$LENGTH" \
             -c:v libx264 -preset medium -crf 18 -c:a aac -b:a 192k -movflags +faststart out.mp4
           aws s3 cp out.mp4 "s3://$BUCKET/exports/$JOB/$CLIP/$ID.mp4" --endpoint-url "$ENDPOINT"
