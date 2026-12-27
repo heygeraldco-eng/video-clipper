@@ -112,11 +112,11 @@ async function writeQueue(env, items) {
   const r = await fetch(await presign(env, 'PUT', 'queue.json', { tigris: true }), { method: 'PUT', body: JSON.stringify(items) });
   if (!r.ok) throw new Error(`Tigris said ${r.status}`);
 }
-const TYPES = ['general', 'podcast', 'movie', 'tv', 'trailer'];
-// Podcasts, movies and shows are transcribed first; the clips are cut once the times come back.
+const TYPES = ['general', 'podcast', 'movie', 'tv', 'streamer', 'trailer'];
+// Podcasts, movies, shows and streams are transcribed first; the clips are cut once the times come back.
 const dispatchCut = (env, video_url, content_type = 'general', extra = {}) => github(env, '/actions/workflows/cut.yml/dispatches', {
   method: 'POST', body: JSON.stringify({ ref: 'main', inputs: {
-    video_url, content_type, task: ['podcast', 'movie', 'tv'].includes(content_type) ? 'transcribe' : 'clips', ...extra } }),
+    video_url, content_type, task: ['podcast', 'movie', 'tv', 'streamer'].includes(content_type) ? 'transcribe' : 'clips', ...extra } }),
 });
 
 // Reads lines like "0:12:05 - 0:13:20 | title | hook | caption" out of a chat answer.
@@ -246,7 +246,7 @@ async function api(request, env, url) {
     const ids = (await list(env, 'transcripts/', '/')).map((f) => f.split('/')[1]);
     return json({ items: ids.sort().reverse() });
   }
-  const tr = /^\/transcripts\/(\d{8}-\d{6}-\d+-(podcast|movie|tv))(\/file)?$/.exec(path);
+  const tr = /^\/transcripts\/(\d{8}-\d{6}-\d+-(podcast|movie|tv|streamer))(\/file)?$/.exec(path);
   if (tr) {
     const [, id, kind, file] = tr;
     if (file && method === 'GET') return proxyFile(request, env, `transcripts/${id}/transcript.txt`, `${kind}_transcript_${id.slice(0, 15)}.txt`);
