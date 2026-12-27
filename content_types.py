@@ -10,7 +10,7 @@ TYPES = {
     "podcast": {"kind": "podcast"},
     "movie": {"kind": "movie", "shots": True, "bars": True},
     "tv": {"kind": "episode", "shots": True, "bars": True},
-    # live: quicker camera, and a webcam over gameplay gets its own layout.
+    # streamer means street (IRL) streams; live = a quicker camera.
     "streamer": {"kind": "streamer", "shots": True, "live": True},
 }
 
@@ -23,15 +23,12 @@ if CURRENT.get("shots"):
     import split_layout
     split_layout.detect_split_scenes = lambda *args, **kwargs: {}   # never stack two people
 if CURRENT.get("live"):
-    # Streamers move a lot: look for the face twice as often, believe a big move sooner,
+    # IRL streamers move a lot: look for the face twice as often, believe a big move sooner,
     # start following earlier and catch up faster. main.py reads these.
     os.environ.setdefault("DETECT_STRIDE", "2")
     os.environ.setdefault("JUMP_CONFIRM_FRAMES", "2")
     os.environ.setdefault("CAMERA_SAFE_ZONE", "0.15")
     os.environ.setdefault("CAMERA_CATCHUP", "0.08")
-    # Gameplay or a screen with a webcam on it: show the screen whole and the person enlarged.
-    import screencast_layout
-    screencast_layout.ENABLED = True
 EXTRA = ""   # gemini_worker.py adds this to the old picker's prompts; nothing to add now
 
 

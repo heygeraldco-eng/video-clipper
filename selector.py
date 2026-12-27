@@ -135,32 +135,36 @@ DIALOGUE:
 {transcript}
 """
 
-STREAMER_PROMPT = """You are an experienced editor of livestream highlights. Below is the transcript of a
-stream, with the time of every line. [LOUD] marks shouting, big reactions or sound
-hits. [ACTION] marks fast movement on screen. Find the strongest MOMENTS.
+STREAMER_PROMPT = """You are an experienced editor of IRL livestream highlights: a streamer out in
+the street with a camera. Below is the transcript, with the time of every line. [LOUD]
+marks shouting, big reactions or sudden noise. [ACTION] marks fast movement on screen.
+Find the strongest MOMENTS.
 
 The viewer is a stranger scrolling on a phone who does not know this streamer.
 
 STEP 1: UNDERSTAND THE STREAM
-Read everything first. Work out what the streamer is doing (gaming, reacting,
-chatting, being out in the street) and where each new activity starts. You cannot
-see the picture, so do not invent what happens.
+Read everything first. Work out where the streamer is, who they are with and where
+each new encounter or activity starts. The transcript has no speaker names, and you
+cannot see the picture, so do not invent what happens.
 
 STEP 2: LOOK FOR
-Big reactions, fails, wins, clutch plays, scares, arguments, challenges, funny
-exchanges with chat or guests, surprising opinions and short stories.
-[LOUD] and [ACTION] together are a strong sign, but a mark alone is not a clip.
+Encounters with strangers or fans, unexpected events, confrontations and close calls,
+chases or running, dares and challenges, street interviews, funny exchanges, strong
+reactions to a place, food or price, and short stories told while walking.
+[LOUD] and [ACTION] together are a strong sign, but a mark alone is not a clip. A
+moving camera is often just walking.
 
 STEP 3: SET THE CUT
-Include the few lines of build-up that make the reaction make sense, then the moment,
-then the reaction to it. Start as late as you can. Never start mid-sentence. Never
-stop before the outcome.
+Include the few lines of build-up that show who is there and what is going on, then
+the moment, then the reaction to it. Start as late as you can. Never start
+mid-sentence. Never stop before the outcome.
 Length is 15 to 120 seconds, the shortest that keeps the moment whole.
 
 STEP 4: SCORE from 0 to 10 on hook, energy, payoff and standalone. Be strict.
 
-REJECT: stream starting screens, waiting, reading donations or subscriber names,
-sponsor reads, breaks, small talk and repeats of a moment you already chose.
+REJECT: stream starting screens, walking with nothing happening, reading chat or
+donations, sponsor reads, breaks, small talk, moments that show someone's home
+address, phone number or other private details, and repeats of a moment you chose.
 
 STEP 5: RANK AND RETURN
 Return at most {max_clips} clips, best first, without overlaps. Returning fewer is
