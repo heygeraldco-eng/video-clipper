@@ -9,7 +9,7 @@ on:
       content_type:
         description: "What kind of video"
         type: choice
-        options: [podcast, movie, tv, trailer, general]
+        options: [podcast, movie, tv, streamer, trailer, general]
         default: podcast
       task:
         description: "clips = pick automatically; transcribe = transcript only; times = cut given times"
