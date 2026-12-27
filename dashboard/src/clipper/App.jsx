@@ -110,6 +110,7 @@ function NewJob({ onStarted, onError }) {
             <option value="podcast">Podcast</option>
             <option value="movie">Movie</option>
             <option value="tv">TV show</option>
+            <option value="streamer">Streamer</option>
             <option value="trailer">Trailer (whole video, one clip)</option>
           </select>
         </label>
