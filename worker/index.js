@@ -226,6 +226,14 @@ async function api(request, env, url) {
     const [, jobId, clipId, file] = media;
     return proxyFile(request, env, `jobs/${jobId}/${clipId}/${file}`, url.searchParams.get('dl') ? `${jobId}_${clipId}.mp4` : '');
   }
+  // Videos you add to the editor's track yourself.
+  if (path === '/own' && method === 'GET') return json({ items: (await list(env, 'own/')).map((k) => /^own\/(\d+)\.mp4$/.exec(k)?.[1]).filter(Boolean).reverse() });
+  if (path === '/own' && method === 'POST') {
+    const id = String(Date.now());
+    return json({ id, url: await presign(env, 'PUT', `own/${id}.mp4`, { expires: 6 * 3600 }) });
+  }
+  const own = /^\/own\/(\d+)$/.exec(path);
+  if (own && method === 'GET') return proxyFile(request, env, `own/${own[1]}.mp4`, '');
   const af = /^\/audio-file\/(\d+)$/.exec(path);
   if (af && method === 'PUT') {
     const r = await fetch(await presign(env, 'PUT', `assets/audio/${af[1]}`), { method: 'PUT', body: await request.arrayBuffer() });
@@ -349,7 +357,7 @@ async function api(request, env, url) {
   if (au && method === 'GET') return json({ url: `/api/audio-file/${au[1]}` });
 
   if (path === '/exports' && method === 'POST') {
-    const { job, clip, start, end, durations, audio = [], orig = 1, sync = 0, invert = false } = await request.json().catch(() => ({}));
+    const { job, clip, start, end, durations, audio = [], orig = 1, sync = 0, invert = false, parts = [] } = await request.json().catch(() => ({}));
     if (!/^\d{8}-\d{6}-\d+$/.test(job) || !/^clip_\d+$/.test(clip) || !(start >= 0 && end > start) ||
         !Array.isArray(durations) || !durations.length || durations.length > 900 || !durations.every((d) => d > 0)) {
       return fail(400, 'Bad export request');
@@ -359,6 +367,14 @@ async function api(request, env, url) {
         [a.from, a.to, a.offset, a.fadeIn, a.fadeOut].every((v) => num(v, 36000)) && num(a.vol, 1))) {
       return fail(400, 'Bad sound settings');
     }
+    // The video track. Every value ends up in a shell script, so only plain ids and numbers pass.
+    if (!Array.isArray(parts) || parts.length > 40 || !parts.every((p) => num(p.in, 36000) && num(p.out, 36000) && p.out - p.in > 0.1 &&
+        (p.own ? /^\d+$/.test(p.own) : /^\d{8}-\d{6}-\d+$/.test(p.job) && /^clip_\d+$/.test(p.clip)))) {
+      return fail(400, 'Bad video track');
+    }
+    // One piece of this clip is a plain trim. Anything else is joined into one video first.
+    const one = parts.length === 1 && !parts[0].own && parts[0].job === job && parts[0].clip === clip ? parts[0] : null;
+    const joined = parts.length > 0 && !one;
     // Times become relative to the trimmed clip. Input 0 is the video, 1 the overlay, then the sounds.
     const chains = [], ids = [];
     for (const a of audio) {
@@ -391,7 +407,9 @@ async function api(request, env, url) {
       const r = await fetch(await presign(env, 'PUT', key), { method: 'PUT', body });
       if (!r.ok) throw new Error(`Storage said ${r.status}`);
     };
-    await put(`projects/${id}/trim.txt`, `${Number(start)} ${(end - start).toFixed(3)}\n`);
+    await put(`projects/${id}/trim.txt`, `${Number(one ? one.in : joined ? 0 : start)} ${(end - start).toFixed(3)}\n`);
+    if (joined) await put(`projects/${id}/parts.txt`, parts.map((p) =>
+      `${p.own ? `own/${p.own}.mp4` : `jobs/${p.job}/${p.clip}/master.mp4`} ${Number(p.in).toFixed(3)} ${(p.out - p.in).toFixed(3)} ${p.fill ? 1 : 0}\n`).join(''));
     await put(`projects/${id}/filter.txt`, filter);
     await put(`projects/${id}/audio.txt`, ids.map((a) => `${a}\n`).join(''));
     await put(`projects/${id}/amap.txt`, mix ? '[a]' : '0:a?');
@@ -445,7 +463,7 @@ async function api(request, env, url) {
     await github(env, `/actions/runs/${dr[1]}`, { method: 'DELETE' });
     return json({ ok: true });
   }
-  const areas = { sources: 'sources/', exports: 'exports/', projects: 'projects/', clips: 'jobs/', yt: 'yt/' };
+  const areas = { sources: 'sources/', exports: 'exports/', projects: 'projects/', clips: 'jobs/', own: 'own/', yt: 'yt/' };
   if (path === '/storage' && method === 'GET') {
     const names = Object.keys(areas).filter((a) => a !== 'yt' || hasTigris(env));
     return json({ areas: await Promise.all(names.map(async (area) => {
@@ -453,7 +471,7 @@ async function api(request, env, url) {
       return { area, count: files.length, bytes: files.reduce((n, f) => n + f.size, 0) };
     })) });
   }
-  const st = /^\/storage\/(sources|exports|projects|yt|hidden)$/.exec(path);
+  const st = /^\/storage\/(sources|exports|projects|own|yt|hidden)$/.exec(path);
   if (st && method === 'DELETE') {
     const budget = { left: 35 };
     if (st[1] !== 'hidden') return json({ more: !await wipe(env, areas[st[1]], budget, st[1] === 'yt') });
