@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Download, Home, Image as ImageIcon, Layers, Maximize, Music, Pause, Play, Plus, Redo2, Scissors, SkipBack, SkipForward, Sparkles, Subtitles, Trash2, Type, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut, ArrowLeftToLine, ArrowRightToLine, Zap } from 'lucide-react'
+import { Download, Home, Image as ImageIcon, Layers, Maximize, Music, Pause, Play, Plus, Redo2, Scissors, SkipBack, SkipForward, Sparkles, Subtitles, Wand2, Trash2, Type, Undo2, Volume2, VolumeX, ZoomIn, ZoomOut, ArrowLeftToLine, ArrowRightToLine, Zap } from 'lucide-react'
 import { api, upload } from './api'
 import Library from './Library'
 import Timeline from './Timeline'
 import Clips from './Clips'
+import { FxAdd, FxEdit } from './FxPanel'
+import { look as lookAt, rows, paint, drawStickers, stickerMarks, isSticker, KINDS } from './fx'
 import { SeqPlayer, normalise, withParts, lengthOf, offsets, splitPart, partAt, filled, place, totalOf, urlOf, uid, tracked, toTrack, endOf, LAYERS } from './sequence'
 import TextPanel, { TextStyles } from './TextPanel'
 import { drawText, textMarks, loadTextFonts } from './textfx'
@@ -285,6 +287,7 @@ function draw(ctx, t, s, caps, imgs, video) {
     }
     ctx.restore()
   }
+  drawStickers(ctx, s.fx || [], t, W, H)
   if (s.hook.trim() && t >= s.hookStart && t < s.hookStart + s.hookSecs) {
     text(s.hook.trim().split(/\s+/).map((word) => ({ word })), s.hookSize, H * s.hookY / 100, () => HOOKS[s.hookStyle][1], HOOKS[s.hookStyle][0])
   }
@@ -364,12 +367,12 @@ export async function renderStart(jobId, clip, edit, words, say) {
   const length = s.end - s.start
   // The export takes up to 900 pictures. Long clips drop the in-between animation steps.
   const tidy = (list) => [...new Set(list.filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
-  const base = [0, length, s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
-  const moving = caps.flatMap((g) => g.flatMap((w) => ({ reveal: [POP], spaced: TYPE, boxes: [POP], glow: GLOW }[capStyle(s, g).preset] || []).map((d) => w.start + d))).concat(textMarks(s))
+  const base = [0, length, ...s.fx.filter(isSticker).flatMap((f) => [f.from, f.to]), s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
+  const moving = caps.flatMap((g) => g.flatMap((w) => ({ reveal: [POP], spaced: TYPE, boxes: [POP], glow: GLOW }[capStyle(s, g).preset] || []).map((d) => w.start + d))).concat(textMarks(s), stickerMarks(s.fx))
   let marks = tidy([...base, ...moving])
   if (marks.length > 901) marks = tidy(base)
   const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
-  const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: 0, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert,
+  const job = await api('/exports', 'POST', { fx: rows(s.fx, s.end), job: jobId, clip: clip.id, start: 0, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert,
     parts: filled(s.parts, s.end).map((p) => ({ blank: p.blank, job: p.job, clip: p.clip, own: p.own, in: p.in, out: p.out, fill: !!p.fill })),
     over: [...s.over].sort((a, b) => a.track - b.track).filter((o) => endOf(o, s.end) - o.from > 0.1)
       .map((o) => ({ job: o.job, clip: o.clip, own: o.own, in: o.in, out: o.in + endOf(o, s.end) - o.from, from: o.from, x: o.x, y: o.y, size: o.size, vol: o.vol, fill: !!o.fill })) })
@@ -436,6 +439,7 @@ export default function Editor({ jobId, clip }) {
     return n.end === end ? n : { ...n, end }
   }))
   const [player] = useState(() => new SeqPlayer())
+  const fxBox = useRef(null), fxCanvas = useRef(null)
   video.current = player
   const [words, setWords] = useState(clip.words || [])
   const [status, setStatus] = useState('')
@@ -626,6 +630,14 @@ export default function Editor({ jobId, clip }) {
   const press = (ev) => {
     const r = canvas.current.getBoundingClientRect(), v = video.current
     const px = ((ev.clientX - r.left) / r.width) * W, py = ((ev.clientY - r.top) / r.height) * H
+    const stuck = [...s.fx].reverse().find((f) => isSticker(f) && v.currentTime >= f.from && v.currentTime < f.to && Math.hypot(px - (W * f.x) / 100, py - (H * f.y) / 100) < Math.max(80, (W * f.size) / 200))
+    if (stuck) {
+      v.pause(); setTool('fx'); setPicked(stuck.id)
+      const move = (m) => { const nx = clamp(((m.clientX - r.left) / r.width) * 100, 0, 100), ny = clamp(((m.clientY - r.top) / r.height) * 100, 0, 100); setS((p) => ({ ...p, fx: p.fx.map((f) => (f.id === stuck.id ? { ...f, x: nx, y: ny } : f)) })) }
+      const stop = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop) }
+      addEventListener('pointermove', move); addEventListener('pointerup', stop); addEventListener('pointercancel', stop)
+      return
+    }
     const caps = captions(), t = v.currentTime - s.start, g = s.subs && caps.filter((x) => t >= x[0].start && t < x[x.length - 1].end + 0.3).sort((a, b) => Math.abs(py - (H * capStyle(s, a).y) / 100) - Math.abs(py - (H * capStyle(s, b).y) / 100))[0]
     if (g) {
       const c = capStyle(s, g), ctx = canvas.current.getContext('2d')
@@ -667,6 +679,12 @@ export default function Editor({ jobId, clip }) {
     const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
     addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up)
   }
+  const dragFx = (f) => (part, d, a, b, to) => setS((p) => {
+    const len = b - a, from = part === 'to' ? a : Math.max(0, Math.min(a + d, part === 'from' ? b - 0.1 : s.end - 0.1))
+    const next = part === 'to' ? Math.max(a + 0.1, Math.min(s.end, b + d)) : part === 'from' ? b : Math.min(s.end, from + len)
+    const list = p.fx.map((o) => (o.id === f.id ? { ...o, from, to: next } : o))
+    return { ...p, fx: part === 'move' && to?.kind === 'fx' ? toTrack(list, f.id, to.track) : list }
+  })
   const dragItem = (it) => (part, d, a, b, to) => {
     if (part === 'from') editItem(it.id, { from: clamp(a + d, 0, b - 0.3) })
     else if (part === 'to') editItem(it.id, { to: clamp(b + d, a + 0.3, total) })
@@ -783,6 +801,7 @@ export default function Editor({ jobId, clip }) {
         syncAudio(v)
         if (timeRef.current) timeRef.current.textContent = `${fmt(Math.max(0, v.currentTime - s.start))} / ${fmt(s.end - s.start)}`
         playhead.current.style.left = `${(v.currentTime / (Number(playhead.current.dataset.view) || total)) * 100}%`
+        paint(fxBox.current, fxCanvas.current, lookAt(s.fx.filter((f) => !isSticker(f)), v.currentTime), v.el)
         draw(canvas.current.getContext('2d'), v.currentTime, s, caps, imgs.current, v.el || Object.assign(document.createElement('canvas'), { width: 9, height: 16, videoWidth: 9, videoHeight: 16 }))
       }
       frame = requestAnimationFrame(loop)
@@ -819,7 +838,7 @@ export default function Editor({ jobId, clip }) {
   const field = 'w-full rounded-lg border border-[#2a2d32] bg-[#1f2125] px-2 py-1.5 text-sm text-ink outline-none focus:border-brass'
   const chip = 'inline-flex items-center justify-center gap-1.5 rounded-md bg-[#1f2125] px-3 py-1.5 text-xs text-ink2 hover:bg-white/10 disabled:opacity-40'
   const cap = (t) => <p className="pt-2 text-xs font-semibold text-ink">{t}</p>
-  const TOOLS = [['clip', 'Video', Scissors], ['media', 'Media', ImageIcon], ['audio', 'Audio', Music], ['text', 'Text', Type], ['subs', 'Captions', Subtitles], ['hook', 'Hook', Zap], ['looks', 'Looks', Sparkles]]
+  const TOOLS = [['clip', 'Video', Scissors], ['media', 'Media', ImageIcon], ['audio', 'Audio', Music], ['text', 'Text', Type], ['subs', 'Captions', Subtitles], ['hook', 'Hook', Zap], ['fx', 'Effects', Wand2], ['looks', 'Looks', Sparkles]]
   const pick = (id) => { setTool(id); setSheet(true) }
   const select = (id, itemId) => () => { setTool(id); if (itemId) setPicked(itemId) }
   const togglePlay = () => {
@@ -924,6 +943,7 @@ export default function Editor({ jobId, clip }) {
           <button type="button" className={`${chip} !text-danger`} onClick={() => setS((p) => ({ ...p, hook: '' }))}><Trash2 size={13} />Remove hook</button>
         </>) : addLabel(<Plus size={16} />, 'Add a hook', <button type="button" className="hidden" onClick={() => setS((p) => ({ ...p, hook: clip.hooks?.[0] || 'your hook' }))} />)}
       </>)}
+      {tool === 'fx' && <FxAdd s={s} setS={setS} now={() => player.currentTime} onPick={setPicked} />}
       {tool === 'looks' && (<>
         {looks.length === 0 && <p className="text-xs text-muted">No Looks yet. A Look remembers caption and hook style, so you can apply it to any clip in one tap.</p>}
         {looks.map((l) => (
@@ -1074,6 +1094,7 @@ export default function Editor({ jobId, clip }) {
         {slider('Text size', 'hookSize', 40, 100)}
         <p className="text-xs text-muted">Drag the orange bar on the timeline to choose when the hook shows and for how long.</p>
       </>)}
+      {tool === 'fx' && <FxEdit s={s} setS={setS} id={picked} onPick={setPicked} />}
       {tool === 'looks' && (<>
         <button type="button" className={`${chip} w-full`} onClick={saveLook}><Plus size={13} />Save current style as a Look</button>
       </>)}
@@ -1089,7 +1110,7 @@ export default function Editor({ jobId, clip }) {
   const remove = () => setS((p) => (selItem ? { ...p, items: p.items.filter((it) => it.id !== picked) }
     : selAudio ? { ...p, audio: p.audio.filter((a) => a.id !== picked) }
       : selHook ? { ...p, hook: '' } : p))
-  const TITLES = { clip: ['Video', 'Cut, reorder and add clips'], media: ['Media', 'Images on top of the video'], audio: ['Audio', 'Music and sound effects'], text: ['Text', 'Titles and labels'], subs: ['Captions', 'Edit the words and lines'], hook: ['Hook', 'The opening headline'], looks: ['Looks', 'Saved styles'] }
+  const TITLES = { clip: ['Video', 'Cut, reorder and add clips'], fx: ['Effects', 'Transitions, effects and stickers'], media: ['Media', 'Images on top of the video'], audio: ['Audio', 'Music and sound effects'], text: ['Text', 'Titles and labels'], subs: ['Captions', 'Edit the words and lines'], hook: ['Hook', 'The opening headline'], looks: ['Looks', 'Saved styles'] }
   const card = 'min-h-0 overflow-hidden rounded-xl border border-[#222428] bg-[#17181b]'
   const icon = (label, Icon, onClick, disabled) => (
     <button type="button" aria-label={label} title={label} onClick={onClick} disabled={disabled}
@@ -1098,7 +1119,7 @@ export default function Editor({ jobId, clip }) {
   const divider = <span className="h-5 w-px shrink-0 bg-[#2a2d32]" />
 
   const timeline = (
-    <Timeline {...{ s, setS, words, setWords, total, zoom, setZoom, video, playhead, step, retime, dragPart, dragOver, dragHook, dragItem, dragAudio, changeParts, duplicateVideo, moveVideo, splitOver, removePart }}
+    <Timeline {...{ s, setS, words, setWords, total, zoom, setZoom, video, playhead, step, retime, dragPart, dragOver, dragHook, dragItem, dragAudio, dragFx, changeParts, duplicateVideo, moveVideo, splitOver, removePart }}
       pickPart={(id) => { setTool('clip'); setPartId(id) }}
       addClip={() => pick('clip')}
       caps={captions()}
@@ -1156,6 +1177,7 @@ export default function Editor({ jobId, clip }) {
               {heading('Player')}
               <div ref={stage} className="flex min-h-0 grow justify-center bg-[#0f1012] p-2">
                 <div className="relative overflow-hidden bg-black" style={{ height: '100%', aspectRatio: '9 / 16', maxWidth: '100%' }}>
+                  <div ref={fxBox} className="absolute inset-0">
                   {[...new Set(s.parts.map(urlOf))].map((url) => (
                     <video key={url} ref={(el) => player.attach(url, el)} src={url} playsInline preload="auto" muted={muted} className="absolute inset-0 h-full w-full opacity-0"
                       onLoadedMetadata={() => player.go(player.currentTime)} />
@@ -1164,6 +1186,8 @@ export default function Editor({ jobId, clip }) {
                     <video key={o.id} ref={(el) => player.attachOver(o.id, el)} src={urlOf(o)} playsInline preload="auto" muted={muted} className="pointer-events-none absolute opacity-0"
                       style={{ left: `${o.x - o.size / 2}%`, top: `${o.y - o.size / 2}%`, width: `${o.size}%`, height: `${o.size}%`, objectFit: o.fill ? 'cover' : 'contain' }} />
                   ))}
+                  </div>
+                  <canvas ref={fxCanvas} width={270} height={480} className="pointer-events-none absolute inset-0 h-full w-full" />
                   <canvas ref={canvas} width={W} height={H} className="absolute inset-0 h-full w-full cursor-pointer touch-none" onPointerDown={press} />
                 </div>
               </div>

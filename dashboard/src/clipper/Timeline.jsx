@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { offsets, splitPart, uid, tracked, toTrack, endOf, LAYERS } from './sequence'
+import { KINDS } from './fx'
 import { Copy, Film, Magnet, Plus, Redo2, Scissors, Trash2, Undo2, ArrowUp, ArrowDown, ZoomIn, ZoomOut } from 'lucide-react'
 
 const LABEL = 96
@@ -20,7 +21,7 @@ export default function Timeline(p) {
   const seek = (t) => { if (video.current) video.current.currentTime = Math.min(Math.max(t, 0), total) }
   const [kind, id] = (sel || ':').split(':')
   const line = kind === 'cap' ? caps.find((g) => String(g[0].n) === id) : null
-  const list = kind === 'item' ? 'items' : kind === 'audio' ? 'audio' : null
+  const list = kind === 'item' ? 'items' : kind === 'audio' ? 'audio' : kind === 'fx' ? 'fx' : null
   const obj = list && s[list].find((o) => o.id === id)
 
   // Keeps every caption line as it is now, so moving one does not regroup the others.
@@ -43,7 +44,7 @@ export default function Timeline(p) {
       const lane = o.lane || o.id
       return [{ ...o, lane, to: t, ...more?.a }, { ...o, lane, id: uid(), from: t, ...more?.b(o) }]
     })
-    setS((v) => ({ ...v, items: cut(v.items, 'item'), audio: cut(v.audio, 'audio', { a: { fadeOut: 0 }, b: (o) => ({ offset: o.offset + t - o.from, fadeIn: 0 }) }) }))
+    setS((v) => ({ ...v, items: cut(v.items, 'item'), audio: cut(v.audio, 'audio', { a: { fadeOut: 0 }, b: (o) => ({ offset: o.offset + t - o.from, fadeIn: 0 }) }), fx: cut(v.fx || [], 'fx') }))
     const at = []
     caps.forEach((g) => {
       if (sel && g !== line) return
@@ -156,9 +157,12 @@ export default function Timeline(p) {
   const lanes = []
   const add = (name, color, kind, track, bars) => lanes.push({ name, color, kind, track, bars: bars.map((b) => ({ ...b, kind })) })
   const byTrack = (arr) => [...arr.reduce((m, o) => m.set(o.track, [...(m.get(o.track) || []), o]), new Map())].sort((a, b) => a[0] - b[0])
+  const fx = byTrack(tracked(s.fx || []))
   const items = byTrack(tracked(s.items)), over = byTrack(s.over), audio = byTrack(tracked(s.audio))
   items.reverse().forEach(([t, g]) => add(g.every((o) => o.type === 'text') ? 'Text' : g.every((o) => o.type === 'image') ? 'Image' : 'Layer', 'bg-violet-600', 'item', t,
     g.map((it) => ({ key: `item:${it.id}`, from: it.from, to: it.to, label: it.text || 'Image', drag: p.dragItem(it), pick: () => p.pick(it.type === 'text' ? 'text' : 'media', it.id) }))))
+  ;[...fx].reverse().forEach(([t, g]) => add('Effects', 'bg-fuchsia-700', 'fx', t,
+    g.map((f) => ({ key: `fx:${f.id}`, from: f.from, to: f.to, label: KINDS[f.kind]?.name || f.kind, drag: p.dragFx(f), pick: () => p.pick('fx', f.id) }))))
   if (s.hook.trim()) add('Hook', 'bg-amber-600', 'hook', 0, [{ key: 'hook:1', from: s.hookStart, to: Math.min(s.hookStart + s.hookSecs, total), label: s.hook, drag: p.dragHook, pick: () => p.pick('hook') }])
   if (s.subs) {
     const used = caps.map((g) => g[0].layer || 0), high = Math.max(0, ...used)

@@ -60,11 +60,11 @@ export function place(list) {
 
 // Edits saved before the video track existed have one trimmed clip and times in the file's seconds.
 export function normalise(s, jobId, clip) {
-  if (s.parts?.length) return { ...s, over: s.over || [], start: 0, end: totalOf(s.parts, s.over) }
+  if (s.parts?.length) return { ...s, over: s.over || [], fx: s.fx || [], start: 0, end: totalOf(s.parts, s.over) }
   const parts = [{ id: 'p0', src: 'main', job: jobId, clip: clip.id, in: s.start, out: s.end, dur: clip.master_duration, name: 'Clip' }]
   const end = lengthOf(parts)
   const move = (o, sound) => ({ ...o, from: Math.max(0, o.from - s.start), to: Math.min(end, o.to - s.start), ...(sound ? { offset: o.offset + Math.max(0, s.start - o.from) } : {}) })
-  return { ...s, parts, over: [], start: 0, end, items: s.items.map((o) => move(o)).filter((o) => o.to > o.from), audio: s.audio.map((o) => move(o, true)).filter((o) => o.to > o.from) }
+  return { ...s, parts, over: [], fx: [], start: 0, end, items: s.items.map((o) => move(o)).filter((o) => o.to > o.from), audio: s.audio.map((o) => move(o, true)).filter((o) => o.to > o.from) }
 }
 
 // Puts a new list of pieces in place after a cut. Text, images and sounds follow the picture under them;
@@ -85,7 +85,7 @@ export function withParts(s, parts) {
     const len = o.to - o.from, from = round(Math.max(0, Math.min(moved(o.from), end - Math.min(len, 0.3))))
     return { ...o, from, to: round(Math.min(end, from + len)) }
   }
-  return { ...s, parts, start: 0, end, items: s.items.map(carry), audio: s.audio.map(carry) }
+  return { ...s, parts, start: 0, end, items: s.items.map(carry), audio: s.audio.map(carry), fx: (s.fx || []).map(carry) }
 }
 
 export function splitPart(parts, t) {
