@@ -357,7 +357,7 @@ async function api(request, env, url) {
   if (au && method === 'GET') return json({ url: `/api/audio-file/${au[1]}` });
 
   if (path === '/exports' && method === 'POST') {
-    const { job, clip, start, end, durations, audio = [], orig = 1, sync = 0, invert = false, parts = [] } = await request.json().catch(() => ({}));
+    const { job, clip, start, end, durations, audio = [], orig = 1, sync = 0, invert = false, parts = [], over = [] } = await request.json().catch(() => ({}));
     if (!/^\d{8}-\d{6}-\d+$/.test(job) || !/^clip_\d+$/.test(clip) || !(start >= 0 && end > start) ||
         !Array.isArray(durations) || !durations.length || durations.length > 900 || !durations.every((d) => d > 0)) {
       return fail(400, 'Bad export request');
@@ -372,9 +372,15 @@ async function api(request, env, url) {
         (p.own ? /^\d+$/.test(p.own) : /^\d{8}-\d{6}-\d+$/.test(p.job) && /^clip_\d+$/.test(p.clip)))) {
       return fail(400, 'Bad video track');
     }
+    if (!Array.isArray(over) || over.length > 12 || (over.length && !parts.length) || !over.every((p) => num(p.in, 36000) && num(p.out, 36000) && p.out - p.in > 0.05 &&
+        num(p.from, 36000) && num(p.x, 100) && num(p.y, 100) && num(p.vol, 1) && p.size >= 10 && p.size <= 100 &&
+        (p.own ? /^\d+$/.test(p.own) : /^\d{8}-\d{6}-\d+$/.test(p.job) && /^clip_\d+$/.test(p.clip)))) {
+      return fail(400, 'Bad video on a second track');
+    }
+    const source = (p) => (p.own ? `own/${p.own}.mp4` : `jobs/${p.job}/${p.clip}/master.mp4`);
     // One piece of this clip is a plain trim. Anything else is joined into one video first.
     const one = parts.length === 1 && !parts[0].own && parts[0].job === job && parts[0].clip === clip ? parts[0] : null;
-    const joined = parts.length > 0 && !one;
+    const joined = parts.length > 0 && (!one || over.length > 0);
     // Times become relative to the trimmed clip. Input 0 is the video, 1 the overlay, then the sounds.
     const chains = [], ids = [];
     for (const a of audio) {
@@ -398,7 +404,7 @@ async function api(request, env, url) {
     // sync > 0 delays the speech (use when the mouth lags the voice); sync < 0 brings it forward.
     const nudge = sync > 0 ? `,adelay=${Math.round(sync)}:all=1` : sync < 0 ? `,atrim=start=${(-sync / 1000).toFixed(3)},asetpts=PTS-STARTPTS` : '';
     if (mix) {
-      filter += `;[0:a]aresample=48000,volume=${orig}${nudge}[o];${chains.map((c) => `${c};`).join('')}[o]${ids.map((_, i) => `[s${i}]`).join('')}` +
+      filter += `;[0:a]aresample=48000,volume=${over.length ? 1 : orig}${nudge}[o];${chains.map((c) => `${c};`).join('')}[o]${ids.map((_, i) => `[s${i}]`).join('')}` +
         `amix=inputs=${ids.length + 1}:duration=first:normalize=0,alimiter=limit=0.95:level=false[a]`;
     }
     const id = String(Date.now());
@@ -407,9 +413,17 @@ async function api(request, env, url) {
       const r = await fetch(await presign(env, 'PUT', key), { method: 'PUT', body });
       if (!r.ok) throw new Error(`Storage said ${r.status}`);
     };
-    await put(`projects/${id}/trim.txt`, `${Number(one ? one.in : joined ? 0 : start)} ${(end - start).toFixed(3)}\n`);
+    await put(`projects/${id}/trim.txt`, `${Number(joined ? 0 : one ? one.in : start)} ${(end - start).toFixed(3)}\n`);
     if (joined) await put(`projects/${id}/parts.txt`, parts.map((p) =>
-      `${p.own ? `own/${p.own}.mp4` : `jobs/${p.job}/${p.clip}/master.mp4`} ${Number(p.in).toFixed(3)} ${(p.out - p.in).toFixed(3)} ${p.fill ? 1 : 0}\n`).join(''));
+      `${source(p)} ${Number(p.in).toFixed(3)} ${(p.out - p.in).toFixed(3)} ${p.fill ? 1 : 0}\n`).join(''));
+    // Videos on their own tracks, lowest first: box size and centre in pixels. Their sound is mixed in here,
+    // so the "original sound" setting is applied to the main video at the same step.
+    if (over.length) {
+      const even = (v) => 2 * Math.round(v / 2);
+      await put(`projects/${id}/over.txt`, over.map((p) => `${source(p)} ${Number(p.in).toFixed(3)} ${(p.out - p.in).toFixed(3)} ${Number(p.from).toFixed(3)} ` +
+        `${even(10.8 * p.size)} ${even(19.2 * p.size)} ${Math.round(10.8 * p.x)} ${Math.round(19.2 * p.y)} ${p.fill ? 1 : 0} ${Number(p.vol)} ${Math.round(p.from * 1000)}\n`).join(''));
+      await put(`projects/${id}/orig.txt`, `${orig}\n`);
+    }
     await put(`projects/${id}/filter.txt`, filter);
     await put(`projects/${id}/audio.txt`, ids.map((a) => `${a}\n`).join(''));
     await put(`projects/${id}/amap.txt`, mix ? '[a]' : '0:a?');
