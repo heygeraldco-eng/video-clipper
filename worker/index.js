@@ -114,6 +114,8 @@ async function writeQueue(env, items) {
 }
 const TYPES = ['general', 'podcast', 'movie', 'tv', 'streamer', 'trailer'];
 // Podcasts, movies, shows and streams are transcribed first; the clips are cut once the times come back.
+// Only sent when it is not the usual shape.
+const shaped = (shape) => (shape === '3:4' ? { shape } : {});
 const dispatchCut = (env, video_url, content_type = 'general', extra = {}) => github(env, '/actions/workflows/cut.yml/dispatches', {
   method: 'POST', body: JSON.stringify({ ref: 'main', inputs: {
     video_url, content_type, task: ['podcast', 'movie', 'tv', 'streamer'].includes(content_type) ? 'transcribe' : 'clips', ...extra } }),
@@ -149,7 +151,7 @@ async function helper(request, env, path) {
   const { id, ok, error } = await request.json();
   const item = items.find((i) => i.id === id);
   if (!item) return json({ ok: true });
-  if (ok) await dispatchCut(env, `tigris:yt/${id}.mp4`, item.type);
+  if (ok) await dispatchCut(env, `tigris:yt/${id}.mp4`, item.type, shaped(item.shape));
   else Object.assign(item, { state: 'failed', error: String(error).slice(0, 200) });
   await writeQueue(env, ok ? items.filter((i) => i !== item) : items);
   return json({ ok: true });
@@ -189,6 +191,7 @@ async function jobDetail(env, id) {
       out: data.out,
       hooks: data.hooks,
       words: data.words,
+      shape: data.shape,
       master_duration: data.master_duration,
       description: data.description_tiktok,
       video: `/api/media/${id}/${c.id}/master.mp4`,
@@ -262,12 +265,13 @@ async function api(request, env, url) {
       return json({ more: !await wipe(env, `transcripts/${id}/`, { left: 35 }) });
     }
     if (method === 'POST') {
-      const clips = parseTimes((await request.json().catch(() => ({}))).times || '');
+      const body = await request.json().catch(() => ({}));
+      const clips = parseTimes(body.times || '');
       if (!clips.length) return fail(400, 'No times found. Each line should look like 0:12:05 - 0:13:20 | title');
       if (clips.length > 30) return fail(400, 'Cut at most 30 clips at a time');
       const source = await readJson(env, `transcripts/${id}/source.json`);
       if (!source) return fail(404, 'This transcript is gone');
-      await dispatchCut(env, source.video_url, kind, { task: 'times', from_job: id, times: JSON.stringify(clips) });
+      await dispatchCut(env, source.video_url, kind, { task: 'times', from_job: id, times: JSON.stringify(clips), ...shaped(body.shape) });
       return json({ ok: true, count: clips.length });
     }
   }
@@ -284,13 +288,13 @@ async function api(request, env, url) {
   }
 
   if (path === '/jobs' && method === 'POST') {
-    const { video_url = '', type = 'general' } = await request.json().catch(() => ({}));
+    const { video_url = '', type = 'general', shape } = await request.json().catch(() => ({}));
     if (!TYPES.includes(type)) return fail(400, 'That type is not built yet');
     if (!/^(https?:\/\/|b2:sources\/)/.test(video_url)) return fail(400, 'Give a video link or upload a file');
     if (isYouTube(video_url)) {
       if (!hasTigris(env) || !env.HELPER_TOKEN) return fail(400, 'YouTube is not set up yet (Tigris secrets and HELPER_TOKEN)');
-      await writeQueue(env, [...await readQueue(env), { id: String(Date.now()), url: video_url, type, state: 'waiting' }]);
-    } else await dispatchCut(env, video_url, type);
+      await writeQueue(env, [...await readQueue(env), { id: String(Date.now()), url: video_url, type, shape, state: 'waiting' }]);
+    } else await dispatchCut(env, video_url, type, shaped(shape));
     return json({ ok: true });
   }
 
@@ -357,7 +361,7 @@ async function api(request, env, url) {
   if (au && method === 'GET') return json({ url: `/api/audio-file/${au[1]}` });
 
   if (path === '/exports' && method === 'POST') {
-    const { job, clip, start, end, durations, audio = [], orig = 1, sync = 0, invert = false, parts = [], over = [], fx = [] } = await request.json().catch(() => ({}));
+    const { job, clip, start, end, durations, audio = [], orig = 1, sync = 0, invert = false, parts = [], over = [], fx = [], shape } = await request.json().catch(() => ({}));
     if (!/^\d{8}-\d{6}-\d+$/.test(job) || !/^clip_\d+$/.test(clip) || !(start >= 0 && end > start) ||
         !Array.isArray(durations) || !durations.length || durations.length > 900 || !durations.every((d) => d > 0)) {
       return fail(400, 'Bad export request');
@@ -403,6 +407,8 @@ async function api(request, env, url) {
       : '[1:v]format=rgba,split[o1][o2];[o1]crop=1080:1920:0:0[top];[o2]crop=1080:1920:0:1920,alphaextract,format=gbrp[mask];' +
         `[0:v]scale=1080:1920,format=gbrp,split[b1][b2];[b2]${lift}[inv];[b1][inv][mask]maskedmerge[mix];` +
         '[mix][top]overlay=0:0:eof_action=repeat,format=yuv420p[v]';
+    const tall = shape === '3:4' ? 1440 : 1920;
+    filter = filter.replaceAll('1920', String(tall));
     const mix = ids.length > 0 || orig !== 1 || sync !== 0;
     // sync > 0 delays the speech (use when the mouth lags the voice); sync < 0 brings it forward.
     const nudge = sync > 0 ? `,adelay=${Math.round(sync)}:all=1` : sync < 0 ? `,atrim=start=${(-sync / 1000).toFixed(3)},asetpts=PTS-STARTPTS` : '';
@@ -425,9 +431,10 @@ async function api(request, env, url) {
     if (over.length) {
       const even = (v) => 2 * Math.round(v / 2);
       await put(`projects/${id}/over.txt`, over.map((p) => `${source(p)} ${Number(p.in).toFixed(3)} ${(p.out - p.in).toFixed(3)} ${Number(p.from).toFixed(3)} ` +
-        `${even(10.8 * p.size)} ${even(19.2 * p.size)} ${Math.round(10.8 * p.x)} ${Math.round(19.2 * p.y)} ${p.fill ? 1 : 0} ${Number(p.vol)} ${Math.round(p.from * 1000)}\n`).join(''));
+        `${even(10.8 * p.size)} ${even((tall * p.size) / 100)} ${Math.round(10.8 * p.x)} ${Math.round((tall * p.y) / 100)} ${p.fill ? 1 : 0} ${Number(p.vol)} ${Math.round(p.from * 1000)}\n`).join(''));
       await put(`projects/${id}/orig.txt`, `${orig}\n`);
     }
+    await put(`projects/${id}/size.txt`, `${tall}\n`);
     await put(`projects/${id}/filter.txt`, filter);
     await put(`projects/${id}/audio.txt`, ids.map((a) => `${a}\n`).join(''));
     await put(`projects/${id}/amap.txt`, mix ? '[a]' : '0:a?');
