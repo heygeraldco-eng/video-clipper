@@ -38,6 +38,15 @@ jobs:
             N=0; FPS=""
             : > join.txt
             while read -r KEY IN LEN FILL <&3; do
+              if [ "$KEY" = "-" ]; then
+                # Empty space on the main track: black and silent.
+                [ -n "$FPS" ] || FPS=30
+                N=$((N+1))
+                ffmpeg -nostdin -v error -f lavfi -i "color=black:s=1080x1920:r=$FPS" -f lavfi -i anullsrc=r=48000:cl=stereo -t "$LEN" \
+                  -vf "setsar=1,format=yuv420p" -c:v libx264 -preset veryfast -crf 14 -c:a pcm_s16le "seg_$N.mkv"
+                echo "file 'seg_$N.mkv'" >> join.txt
+                continue
+              fi
               F="src_$(echo "$KEY" | tr '/' '_')"
               [ -f "$F" ] || aws s3 cp "s3://$BUCKET/$KEY" "$F" --endpoint-url "$ENDPOINT"
               [ -n "$FPS" ] || FPS=$(ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of csv=p=0 "$F" | head -1)
