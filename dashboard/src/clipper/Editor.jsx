@@ -11,7 +11,9 @@ import TextPanel, { TextStyles } from './TextPanel'
 import { drawText, textMarks, loadTextFonts } from './textfx'
 
 // One draw function makes both the preview and the exported overlay, so they match.
-const W = 1080, H = 1920
+const W = 1080
+let H = 1920   // follows the clip's shape
+const heightOf = (s) => (s?.shape === '3:4' ? 1440 : 1920)
 const FONTS = ['Montserrat', 'Anton', 'Archivo Black', 'Bebas Neue', 'Poppins', 'Bangers', 'Inter', 'Jost']
 const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Bebas+Neue&family=Bangers&family=Jost:ital,wght@0,800;1,800&family=Inter:ital,wght@0,300;0,600;0,800;1,800;1,900&family=Poppins:wght@800&family=Montserrat:wght@800&display=swap'
 const font = (s, size) => `${s === 'Montserrat' || s === 'Poppins' || s === 'Inter' || s === 'Jost' ? 800 : 400} ${size}px "${s}"`
@@ -214,7 +216,7 @@ let FX
 function invertWord(ctx, t, c, g, video) {
   const x = (W * c.x) / 100, y = (H * c.y) / 100
   const b = bigWord(ctx, t, c, g)
-  FX = FX || Object.assign(document.createElement('canvas'), { width: W, height: H })
+  FX = FX && FX.height === H ? FX : Object.assign(document.createElement('canvas'), { width: W, height: H })
   const f = FX.getContext('2d')
   const paint = (target, dy = 0) => { target.font = ctx.font; target.textAlign = 'center'; target.textBaseline = 'middle'; target.fillText(b.word, x, y + dy) }
   const reset = () => { f.globalCompositeOperation = 'source-over'; f.filter = 'none'; f.shadowBlur = 0; f.fillStyle = '#000'; f.clearRect(0, 0, W, H) }
@@ -256,6 +258,7 @@ function spacedWord(ctx, t, c, g) {
 }
 
 function draw(ctx, t, s, caps, imgs, video) {
+  H = heightOf(s)
   ctx.clearRect(0, 0, W, ctx.canvas.height)
   ctx.textBaseline = 'middle'
   ctx.textAlign = 'left'
@@ -324,7 +327,7 @@ export function loadImage(id) {
   img.ready.catch(() => { delete IMGS[id] })
   return img.ready
 }
-export const defaultsFor = (clip) => ({ start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0, hookStyle: 'white',
+export const defaultsFor = (clip) => ({ shape: clip.shape, start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0, hookStyle: 'white',
   items: [], audio: [], orig: 1, sync: 0, subs: true, preset: 'classic', x: 50, y: 70, size: 76, colour: '#ffe600', font: 'Montserrat' })
 // The parts of an edit that make up a Look (style and position only, never text or timing of your own content).
 export const LOOK_KEYS = ['preset', 'x', 'font', 'size', 'y', 'colour', 'ink', 'glow', 'subs', 'hookStyle', 'hookY', 'hookSize', 'hookSecs', 'hookStart']
@@ -349,6 +352,7 @@ const captionsOf = (s, words) => TRACKS.flatMap((l) => layerCaps(s, words, l))
 export async function renderStart(jobId, clip, edit, words, say) {
   say('Preparing')
   const s = normalise(edit, jobId, clip)
+  H = heightOf(s)
   if (!document.getElementById('clip-fonts')) {
     document.head.append(Object.assign(document.createElement('link'), { id: 'clip-fonts', rel: 'stylesheet', href: FONT_CSS }))
   }
@@ -372,7 +376,7 @@ export async function renderStart(jobId, clip, edit, words, say) {
   let marks = tidy([...base, ...moving])
   if (marks.length > 901) marks = tidy(base)
   const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
-  const job = await api('/exports', 'POST', { fx: rows(s.fx, s.end), job: jobId, clip: clip.id, start: 0, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert,
+  const job = await api('/exports', 'POST', { fx: rows(s.fx, s.end), shape: s.shape, job: jobId, clip: clip.id, start: 0, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert,
     parts: filled(s.parts, s.end).map((p) => ({ blank: p.blank, job: p.job, clip: p.clip, own: p.own, in: p.in, out: p.out, fill: !!p.fill })),
     over: [...s.over].sort((a, b) => a.track - b.track).filter((o) => endOf(o, s.end) - o.from > 0.1)
       .map((o) => ({ job: o.job, clip: o.clip, own: o.own, in: o.in, out: o.in + endOf(o, s.end) - o.from, from: o.from, x: o.x, y: o.y, size: o.size, vol: o.vol, fill: !!o.fill })) })
@@ -451,6 +455,7 @@ export default function Editor({ jobId, clip }) {
   const pending = useRef(null)
   const [saved, setSaved] = useState('loading')
   const path = `/edits/${jobId}/${clip.id}`
+  H = heightOf(s)
   const total = s.end   // the finished video
   const length = s.end
 
@@ -1176,7 +1181,7 @@ export default function Editor({ jobId, clip }) {
             <main className={`${card} flex min-w-0 grow flex-col`}>
               {heading('Player')}
               <div ref={stage} className="flex min-h-0 grow justify-center bg-[#0f1012] p-2">
-                <div className="relative overflow-hidden bg-black" style={{ height: '100%', aspectRatio: '9 / 16', maxWidth: '100%' }}>
+                <div className="relative overflow-hidden bg-black" style={{ height: '100%', aspectRatio: s.shape === '3:4' ? '3 / 4' : '9 / 16', maxWidth: '100%' }}>
                   <div ref={fxBox} className="absolute inset-0">
                   {[...new Set(s.parts.map(urlOf))].map((url) => (
                     <video key={url} ref={(el) => player.attach(url, el)} src={url} playsInline preload="auto" muted={muted} className="absolute inset-0 h-full w-full opacity-0"
@@ -1187,7 +1192,7 @@ export default function Editor({ jobId, clip }) {
                       style={{ left: `${o.x - o.size / 2}%`, top: `${o.y - o.size / 2}%`, width: `${o.size}%`, height: `${o.size}%`, objectFit: o.fill ? 'cover' : 'contain' }} />
                   ))}
                   </div>
-                  <canvas ref={fxCanvas} width={270} height={480} className="pointer-events-none absolute inset-0 h-full w-full" />
+                  <canvas ref={fxCanvas} width={270} height={H / 4} className="pointer-events-none absolute inset-0 h-full w-full" />
                   <canvas ref={canvas} width={W} height={H} className="absolute inset-0 h-full w-full cursor-pointer touch-none" onPointerDown={press} />
                 </div>
               </div>
@@ -1200,7 +1205,7 @@ export default function Editor({ jobId, clip }) {
                 {icon('Go to end', SkipForward, () => seek(s.end - 0.05))}
                 <span className="ml-auto flex items-center">
                   {icon(muted ? 'Unmute preview' : 'Mute preview', muted ? VolumeX : Volume2, () => setMuted(!muted))}
-                  <span className="hidden rounded-lg bg-[#1f2125] px-2 py-1 text-xs text-ink2 sm:inline">9:16</span>
+                  <span className="hidden rounded-lg bg-[#1f2125] px-2 py-1 text-xs text-ink2 sm:inline">{s.shape === '3:4' ? '3:4' : '9:16'}</span>
                   {icon('Full screen', Maximize, () => stage.current.requestFullscreen?.())}
                 </span>
               </div>

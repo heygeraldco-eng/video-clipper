@@ -69,7 +69,28 @@ function Login({ onDone }) {
   )
 }
 
+// The clip's shape, remembered in this browser.
+function useShape() {
+  const [shape, set] = useState(() => { try { return localStorage.getItem('clipShape') || '9:16' } catch { return '9:16' } })
+  return [shape, (v) => { set(v); try { localStorage.setItem('clipShape', v) } catch { /* private window */ } }]
+}
+function ShapePick({ shape, onPick }) {
+  return (
+    <div className="space-y-1 text-xs text-muted">Clip shape
+      <div className="grid grid-cols-2 gap-2">
+        {[['9:16', 'Tall, wide shots blurred', 'h-8 w-[18px]'], ['3:4', 'Fills the frame, no blur', 'h-8 w-6']].map(([v, note, box]) => (
+          <button key={v} type="button" aria-pressed={shape === v} onClick={() => onPick(v)} className={`flex items-center gap-2 rounded-lg border p-2 text-left ${shape === v ? 'border-brass text-ink' : 'border-[#2a2d32] text-muted'}`}>
+            <span className={`shrink-0 rounded-sm border-2 border-current ${box}`} />
+            <span><b className="block text-sm">{v}</b>{note}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 function NewJob({ onStarted, onError }) {
+  const [shape, setShape] = useShape()
   const [mode, setMode] = useState('url')
   const [url, setUrl] = useState('')
   const [type, setType] = useState('podcast')
@@ -87,7 +108,7 @@ function NewJob({ onStarted, onError }) {
         video_url = target.source
       }
       setBusy('Starting')
-      await api('/jobs', 'POST', { video_url, type })
+      await api('/jobs', 'POST', { video_url, type, shape })
       setUrl(''); setFile(null)
       onStarted()
     } catch (err) { onError(err) } finally { setBusy('') }
@@ -115,6 +136,7 @@ function NewJob({ onStarted, onError }) {
             <option value="trailer">Trailer (whole video, one clip)</option>
           </select>
         </label>
+        <ShapePick shape={shape} onPick={setShape} />
         <button className={`${MAIN} w-full`} disabled={!!busy || (mode === 'url' ? !url : !file)}>
           {busy ? <><Loader2 size={16} className="animate-spin" /> {busy}</> : type === 'trailer' ? 'Generate clip' : 'Get transcript'}
         </button>
@@ -160,7 +182,7 @@ function Preview({ clip, onClose, onEdit }) {
       <div role="dialog" aria-modal="true" aria-label={clip.title} onClick={(e) => e.stopPropagation()}
         className={`${CARD} flex max-h-full w-full max-w-3xl flex-col overflow-y-auto md:flex-row`}>
         <div className="flex shrink-0 justify-center bg-black p-2">
-          <video ref={video} src={clip.video} controls autoPlay playsInline className="aspect-[9/16] max-h-[55vh] max-w-full md:max-h-[80vh]"
+          <video ref={video} src={clip.video} controls autoPlay playsInline className={`${clip.shape === '3:4' ? 'aspect-[3/4]' : 'aspect-[9/16]'} max-h-[55vh] max-w-full md:max-h-[80vh]`}
             onLoadedMetadata={() => { video.current.currentTime = clip.in }}
             onTimeUpdate={() => {
               const v = video.current
@@ -202,7 +224,7 @@ function CopyButton({ text, label }) {
 function ClipCard({ clip, onPlay, onEdit }) {
   return (
     <article className={`${CARD} flex flex-col overflow-hidden`}>
-      <button type="button" onClick={onPlay} className="group relative aspect-[9/16] bg-black" aria-label={`play ${clip.title}`}>
+      <button type="button" onClick={onPlay} className={`group relative bg-black ${clip.shape === '3:4' ? 'aspect-[3/4]' : 'aspect-[9/16]'}`} aria-label={`play ${clip.title}`}>
         <img src={clip.thumb} alt="" loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
         <Play className="absolute inset-0 m-auto text-ink drop-shadow group-hover:text-brass" size={32} />
         <span className="absolute bottom-2 right-2 rounded-md bg-black/70 px-1.5 py-0.5 text-xs text-ink">{Math.round(clip.duration)}s</span>
@@ -222,24 +244,26 @@ function ClipCard({ clip, onPlay, onEdit }) {
 function Transcript({ id, onCut, onGone, onError }) {
   const [open, setOpen] = useState(false)
   const [times, setTimes] = useState('')
+  const [shape, setShape] = useShape()
   const [busy, setBusy] = useState(false)
   const [, day, time, kind] = id.match(/^(\d{8})-(\d{6})-\d+-(\w+)$/) || []
   const made = `${day?.slice(0, 4)}-${day?.slice(4, 6)}-${day?.slice(6)}T${time?.slice(0, 2)}:${time?.slice(2, 4)}:00Z`
   const cut = async () => {
     setBusy(true)
-    try { const r = await api(`/transcripts/${id}`, 'POST', { times }); setTimes(''); setOpen(false); onCut(r.count) } catch (err) { onError(err) } finally { setBusy(false) }
+    try { const r = await api(`/transcripts/${id}`, 'POST', { times, shape }); setTimes(''); setOpen(false); onCut(r.count) } catch (err) { onError(err) } finally { setBusy(false) }
   }
   return (
     <div className="space-y-2 rounded-lg bg-[#1f2125]/60 p-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm text-ink2 grow">{kind} · {when(made)}</span>
         <a className={BTN} href={`/api/transcripts/${id}/file`}><Download size={14} /> transcript</a>
-        <button className={BTN} onClick={() => setOpen(!open)}>paste times</button>
+        <button className={BTN} onClick={() => { try { setShape(localStorage.getItem('clipShape') || '9:16') } catch { /* private window */ } setOpen(!open) }}>paste times</button>
         <button className={BIN} aria-label="delete transcript" onClick={() => window.confirm('Delete this transcript?') && drain(`/transcripts/${id}`).then(onGone, onError)}><Trash2 size={14} /></button>
       </div>
       {open && (
         <>
           <textarea className={`${FIELD} h-40 font-mono !text-xs`} placeholder="0:12:05 - 0:13:20 | title | hook | caption" value={times} onChange={(e) => setTimes(e.target.value)} />
+          <ShapePick shape={shape} onPick={setShape} />
           <button className={MAIN} disabled={busy || !times.trim()} onClick={cut}>cut these clips</button>
         </>
       )}
