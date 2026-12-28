@@ -53,6 +53,9 @@ def apply(img, row, edges):
 
 
 def main(source, target, table):
+    global W, H
+    W, H = map(int, subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                             "stream=width,height", "-of", "csv=p=0:s=x", source], text=True).strip().split("x")[:2])
     rows = {int(r[0]): r for r in json.load(open(table))}
     num, den = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                                         "stream=r_frame_rate", "-of", "csv=p=0", source], text=True).strip().split("\n")[0].strip(",").split("/")

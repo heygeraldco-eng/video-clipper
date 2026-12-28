@@ -66,8 +66,11 @@ def package(src_dir, out_dir, job_id):
                os.path.join(folder, "master.mp4"))
         ffmpeg("-ss", str(cut_in + min(1.0, (cut_out - cut_in) / 2)), "-i", video,
                "-frames:v", "1", "-vf", "scale=360:-2", os.path.join(folder, "thumb.jpg"))
+        width, height = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                                 "stream=width,height", "-of", "csv=p=0:s=x", video], text=True).strip().split("x")[:2]
         data = {
             "version": 1,
+            "shape": "3:4" if abs(int(width) / int(height) - 0.75) < 0.02 else "9:16",
             "title": c.get("video_title_for_youtube_short", ""),
             "original_title": c.get("picker_title", ""),
             "description_tiktok": c.get("video_description_for_tiktok", ""),

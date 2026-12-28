@@ -172,6 +172,9 @@ def general_filtergraph(out_w, out_h, content_h=None, orig_w=None, orig_h=None):
     an already-9:16 upload came back as a 453px sliver floating over a blurred
     copy of itself. Filling the width is the floor, never the target.
     """
+    if os.environ.get("CLIP_SHAPE") == "3:4":   # fill the frame from the middle, no blur
+        return (f"[0:v]crop=w=min(iw\\,ih*{out_w}/{out_h}):h=min(ih\\,iw*{out_h}/{out_w}),"
+                f"scale={out_w}:{out_h},setsar=1[v]")
     fg_h = content_h if content_h else int(out_h * GENERAL_CONTENT_HEIGHT_RATIO)
     if orig_w and orig_h:
         fg_h = max(fg_h, full_width_content_height(orig_w, orig_h, out_w))
@@ -715,6 +718,9 @@ def render(input_video, final_output_video, aspect_ratio, content_ranges=None,
     # empty ranges, so indices there don't line up with `scenes`. A surviving
     # range always keeps its original start_f (the clamp only bites on scenes
     # that begin past the last decoded frame, and those get dropped).
+    if os.environ.get("CLIP_SHAPE") == "3:4" and not force_strategy:
+        # no wide layout: every shot is a full frame that follows the main face
+        strategies = ['TRACK'] * len(strategies)
     splits = {}
     split_scene_of = {}
     detected_splits = {} if passthrough else split_layout.detect_split_scenes(
@@ -1051,6 +1057,8 @@ def plan_from_analysis(analysis, aspect_ratio, audio_path=None):
             # Screencast / inset checks sample full-res frames for Gemini/YOLO.
             return None
 
+    if os.environ.get("CLIP_SHAPE") == "3:4":
+        strategies = ['TRACK'] * len(strategies)
     splits = {}
     detected_splits = {} if passthrough else split_layout.detect_split_scenes(
         analysis.source_video, scenes, strategies, analysis=analysis)

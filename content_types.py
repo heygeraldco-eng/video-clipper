@@ -29,6 +29,11 @@ if CURRENT.get("live"):
     os.environ.setdefault("JUMP_CONFIRM_FRAMES", "2")
     os.environ.setdefault("CAMERA_SAFE_ZONE", "0.15")
     os.environ.setdefault("CAMERA_CATCHUP", "0.08")
+if os.environ.get("CLIP_SHAPE") == "3:4":   # never stack or add screen layouts
+    import screencast_layout
+    import split_layout
+    split_layout.detect_split_scenes = lambda *args, **kwargs: {}
+    screencast_layout.ENABLED = False
 EXTRA = ""   # gemini_worker.py adds this to the old picker's prompts; nothing to add now
 
 

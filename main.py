@@ -64,7 +64,8 @@ warnings.filterwarnings("ignore", category=UserWarning, module='google.protobuf'
 load_dotenv()
 
 # --- Constants ---
-ASPECT_RATIO = 9 / 16
+# CLIP_SHAPE=3:4 (picked on the dashboard) makes the whole clip 3:4, with no blurred bands.
+ASPECT_RATIO = 3 / 4 if os.environ.get("CLIP_SHAPE") == "3:4" else 9 / 16
 
 GEMINI_PROMPT_TEMPLATE = """
 You are a senior short-form video editor. Read the ENTIRE transcript and word-level timestamps to choose the 3–15 MOST VIRAL moments for TikTok/IG Reels/YouTube Shorts. Each clip must be between 15 and 60 seconds long.
@@ -607,6 +608,11 @@ def create_general_frame(frame, output_width, output_height):
     - Foreground: Original video scaled to fit width, centered vertically.
     """
     orig_h, orig_w = frame.shape[:2]
+    if os.environ.get("CLIP_SHAPE") == "3:4":   # fill the frame from the middle, no blur
+        w = min(orig_w, int(orig_h * output_width / output_height))
+        h = min(orig_h, int(orig_w * output_height / output_width))
+        x, y = (orig_w - w) // 2, (orig_h - h) // 2
+        return cv2.resize(frame[y:y + h, x:x + w], (output_width, output_height), interpolation=cv2.INTER_LANCZOS4)
     
     # 1. Background (Fill Height)
     # Crop center to aspect ratio
