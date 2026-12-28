@@ -39,13 +39,14 @@ jobs:
           if [ -f parts.txt ]; then
             # Join the pieces of the video track. Sound stays uncompressed until the final render, so the joins do not click or drift.
             N=0; FPS=""
+            H=$(cat size.txt 2>/dev/null || echo 1920)
             : > join.txt
             while read -r KEY IN LEN FILL <&3; do
               if [ "$KEY" = "-" ]; then
                 # Empty space on the main track: black and silent.
                 [ -n "$FPS" ] || FPS=30
                 N=$((N+1))
-                ffmpeg -nostdin -v error -f lavfi -i "color=black:s=1080x1920:r=$FPS" -f lavfi -i anullsrc=r=48000:cl=stereo -t "$LEN" \
+                ffmpeg -nostdin -v error -f lavfi -i "color=black:s=1080x$H:r=$FPS" -f lavfi -i anullsrc=r=48000:cl=stereo -t "$LEN" \
                   -vf "setsar=1,format=yuv420p" -c:v libx264 -preset veryfast -crf 14 -c:a pcm_s16le "seg_$N.mkv"
                 echo "file 'seg_$N.mkv'" >> join.txt
                 continue
@@ -54,9 +55,9 @@ jobs:
               [ -f "$F" ] || aws s3 cp "s3://$BUCKET/$KEY" "$F" --endpoint-url "$ENDPOINT"
               [ -n "$FPS" ] || FPS=$(ffprobe -v error -select_streams v:0 -show_entries stream=r_frame_rate -of csv=p=0 "$F" | head -1)
               if [ "$FILL" = "1" ]; then
-                FIT="scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
+                FIT="scale=1080:$H:force_original_aspect_ratio=increase,crop=1080:$H"
               else
-                FIT="scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2"
+                FIT="scale=1080:$H:force_original_aspect_ratio=decrease,pad=1080:$H:(ow-iw)/2:(oh-ih)/2"
               fi
               SOUND=0:a:0; EXTRA=()
               if [ -z "$(ffprobe -v error -select_streams a:0 -show_entries stream=index -of csv=p=0 "$F")" ]; then

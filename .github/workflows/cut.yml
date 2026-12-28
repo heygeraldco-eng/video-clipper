@@ -24,6 +24,11 @@ on:
         description: "times only: the clips as JSON"
         type: string
         default: ""
+      shape:
+        description: "Clip shape"
+        type: choice
+        options: ["9:16", "3:4"]
+        default: "9:16"
       gemini_model:
         description: "Optional: model that picks the clips (blank = gemini-3.1-flash-lite)"
         type: string
@@ -127,6 +132,7 @@ jobs:
           X264_PRESET: veryfast
           MODEL_IN: ${{ inputs.gemini_model }}
           CONTENT_TYPE: ${{ inputs.content_type }}
+          CLIP_SHAPE: ${{ inputs.shape }}
           PYTHONUNBUFFERED: "1"   # log lines appear when they happen, with true times
         run: |
           # The typed model only chooses the clips: its free quota is small, so the other steps
