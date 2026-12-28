@@ -330,10 +330,12 @@ export const pickLook = (s) => Object.fromEntries(LOOK_KEYS.map((k) => [k, s[k]]
 const layerCaps = (s, words, layer) => {
   const at = offsets(s.parts)
   const shown = [...s.parts.map((p, i) => [p, at[i]]), ...(s.over || []).filter((o) => o.captions).map((o) => [{ ...o, out: o.in + endOf(o, s.end) - o.from }, o.from])]
+  const covers = (s.over || []).filter((o) => o.captions && o.size >= 90 && words.some((w) => w.src === o.src))
+  const covered = (g, track) => { const mid = (g[0].start + g[g.length - 1].end) / 2; return covers.some((o) => o.track > track && mid >= o.from && mid < o.from + o.out - o.in) }
   return shown.flatMap(([p, start]) => groups(words.map((w, n) => ({ ...w, n }))
     .filter((w) => (w.src || 'main') === p.src && (w.layer || 0) === layer && w.word.trim() && (w.start + w.end) / 2 >= p.in && (w.start + w.end) / 2 < p.out)
     .sort((a, b) => a.start - b.start)
-    .map((w) => ({ ...w, word: w.word.trim(), max: p.dur, start: start + Math.max(0, w.start - p.in), end: start + Math.min(w.end, p.out) - p.in }))).sort((a, b) => a[0].start - b[0].start))
+    .map((w) => ({ ...w, word: w.word.trim(), max: p.dur, start: start + Math.max(0, w.start - p.in), end: start + Math.min(w.end, p.out) - p.in }))).sort((a, b) => a[0].start - b[0].start).filter((g) => !covered(g, p.track || 0)))
     .sort((a, b) => a[0].start - b[0].start)
 }
 
@@ -491,10 +493,10 @@ export default function Editor({ jobId, clip }) {
   const part = s.parts.find((p) => p.id === partId)
   const layer = s.over.find((o) => o.id === partId)
   const editOver = (id, change) => setS((p) => ({ ...p, over: p.over.map((o) => (o.id === id ? { ...o, ...change } : o)) }))
-  // Switched on, they start higher on a second caption track so they do not cover the main ones.
+  // For a small video they start higher, on a second caption track, so they do not cover the main ones.
   const showCaptions = (o, on) => {
-    if (on) setWords((w) => w.map((x) => (x.src === o.src && !x.layer && !x.cap?.y ? { ...x, layer: 1, cap: { ...x.cap, y: 35 }, auto: true } : x)))
-    editOver(o.id, { captions: on })
+    if (on && o.size < 90) setWords((w) => w.map((x) => (x.src === o.src && !x.layer && !x.cap?.y ? { ...x, layer: 1, cap: { ...x.cap, y: 35 }, auto: true } : x)))
+    editOver(o.id, { captions: on, size: o.size })
   }
   const freeTrack = (list, from, to) => { let k = 1; while (list.some((o) => o.track === k && o.from < to && o.from + o.out - o.in > from)) k += 1; return k }
   const tidy = (v) => Math.round(v * 100) / 100
@@ -573,7 +575,7 @@ export default function Editor({ jobId, clip }) {
       // On its own track at the playhead. Its captions start off, on a second caption track.
       const src = copyOf(null, found)
       const len = info.out - info.in, from = tidy(t)
-      setS((p) => ({ ...p, over: [...p.over, { ...info, id, src, from, track: freeTrack(p.over, from, from + len), x: 50, y: 50, size: 100, vol: 1, captions: false }] }))
+      setS((p) => ({ ...p, over: [...p.over, { ...info, id, src, from, track: freeTrack(p.over, from, from + len), x: 50, y: 50, size: 100, vol: 1, captions: found.length > 0 }] }))
       setPartId(id)
       return
     }
@@ -958,7 +960,12 @@ export default function Editor({ jobId, clip }) {
             <p className="truncate text-xs text-ink">{layer.name}</p>
             {[['Size', 'size', 15, 100], ['Left to right', 'x', 0, 100], ['Top to bottom', 'y', 0, 100], ['Volume', 'vol', 0, 1, 0.1]].map(([name, k, min, max, by = 1]) => (
               <label key={k} className="block text-xs text-ink2">{name}<span className="float-right text-muted">{layer[k].toFixed(k === 'vol' ? 1 : 0)}</span>
-                <input type="range" className="w-full accent-brass" min={min} max={max} step={by} value={layer[k]} onChange={(ev) => editOver(layer.id, { [k]: Number(ev.target.value) })} />
+                <input type="range" className="w-full accent-brass" min={min} max={max} step={by} value={layer[k]} onChange={(ev) => {
+                  const v = Number(ev.target.value)
+                  editOver(layer.id, { [k]: v })
+                  // A small video leaves the main captions showing, so its own move up out of their way.
+                  if (k === 'size' && v < 90 && layer.captions) showCaptions({ ...layer, size: v }, true)
+                }} />
               </label>
             ))}
             <label className="flex items-center justify-between text-xs text-ink2">Show its captions

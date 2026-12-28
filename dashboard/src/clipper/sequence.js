@@ -99,7 +99,8 @@ export class SeqPlayer {
   constructor() { this.parts = []; this.els = new Map(); this.over = []; this.oels = new Map(); this.t = 0; this.i = 0; this.playing = false; this.vol = 1; this.onstate = () => {} }
   attach(url, el) { if (el) this.els.set(url, el); else this.els.delete(url) }
   attachOver(id, el) { if (el) this.oels.set(id, el); else this.oels.delete(id) }
-  // Videos on their own tracks follow the main clock.
+  // Videos on their own tracks follow the main clock. While playing they are never jumped to catch up:
+  // a jump takes long enough to load that the next one is due at once, and the video turns into a slide show.
   syncOver() {
     for (const o of this.over) {
       const el = this.oels.get(o.id)
@@ -107,12 +108,41 @@ export class SeqPlayer {
       const on = this.t >= o.from && this.t < endOf(o, this.duration)
       el.style.opacity = on ? 1 : 0
       el.volume = o.vol
-      if (!on) { if (!el.paused) el.pause(); continue }
-      const q = o.in + this.t - o.from
-      if (!el.seeking && Math.abs(el.currentTime - q) > (this.playing ? 0.3 : 0.02)) el.currentTime = q
-      if (this.playing && el.paused) el.play().catch(() => {})
-      else if (!this.playing && !el.paused) el.pause()
+      if (!on) {
+        if (!el.paused) el.pause()
+        // wait on the first frame, so it starts at once
+        if (!el.seeking && Math.abs(el.currentTime - o.in) > 0.05) el.currentTime = o.in
+        continue
+      }
+      const q = o.in + this.t - o.from, drift = el.currentTime - q
+      if (!this.playing) {
+        if (!el.paused) el.pause()
+        if (!el.seeking && Math.abs(drift) > 0.02) el.currentTime = q
+        continue
+      }
+      // Small differences are closed by playing a little faster or slower. A jump only when far out.
+      if (Math.abs(drift) > 2 && !el.seeking) el.currentTime = q
+      el.playbackRate = drift > 0.08 ? 0.92 : drift < -0.08 ? 1.08 : 1
+      if (el.paused && !this.holding) el.play().catch(() => {})
     }
+  }
+  // True while a video that should be on screen is still loading: everything waits for it, up to 8 seconds.
+  waiting() {
+    const now = performance.now()
+    const slow = this.over.some((o) => {
+      const el = this.oels.get(o.id)
+      return el && !el.error && this.t >= o.from && this.t < endOf(o, this.duration) && (el.seeking || el.readyState < 3)
+    })
+    if (!slow) { this.since = 0; return false }
+    this.since = this.since || now
+    return now - this.since < 8000
+  }
+  // Loads the next piece's first frame while this one plays, so the join does not stall.
+  ready() {
+    const p = this.parts[this.i], n = this.parts[this.i + 1]
+    if (!n || n.blank || (p && !p.blank && urlOf(p) === urlOf(n))) return
+    const el = this.els.get(urlOf(n))
+    if (el && el.paused && !el.seeking && Math.abs(el.currentTime - n.in) > 0.1) el.currentTime = n.in
   }
   get el() { const p = this.parts[this.i]; return p && !p.blank ? this.els.get(urlOf(p)) : undefined }
   get duration() { return this.parts.length ? lengthOf(this.parts) : 0 }
@@ -148,10 +178,16 @@ export class SeqPlayer {
     this.el?.play().catch(() => {})
     this.onstate(true)
   }
-  pause() { this.playing = false; this.els.forEach((el) => el.pause()); this.oels.forEach((el) => el.pause()); this.onstate(false) }
+  pause() { this.playing = false; this.holding = false; this.els.forEach((el) => el.pause()); this.oels.forEach((el) => el.pause()); this.onstate(false) }
   // Called every screen frame: follows the file that is playing and moves to the next piece.
   tick() {
     const p = this.parts[this.i], el = this.el
+    if (this.playing) {
+      const held = this.waiting()
+      if (held) { this.holding = true; el?.pause(); this.oels.forEach((o) => { if (o.readyState >= 3) o.pause() }); this.stamp = performance.now(); return }
+      this.holding = false
+      this.ready()
+    }
     if (p?.blank) {   // empty space has no file, so it runs on its own clock
       const now = performance.now()
       if (this.playing) {
