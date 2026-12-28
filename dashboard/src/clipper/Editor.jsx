@@ -4,7 +4,7 @@ import { api, upload } from './api'
 import Library from './Library'
 import Timeline from './Timeline'
 import Clips from './Clips'
-import { SeqPlayer, normalise, withParts, lengthOf, offsets, splitPart, partAt, urlOf, uid, tracked, toTrack, endOf, LAYERS } from './sequence'
+import { SeqPlayer, normalise, withParts, lengthOf, offsets, splitPart, partAt, filled, place, totalOf, urlOf, uid, tracked, toTrack, endOf, LAYERS } from './sequence'
 import TextPanel, { TextStyles } from './TextPanel'
 import { drawText, textMarks, loadTextFonts } from './textfx'
 
@@ -368,7 +368,7 @@ export async function renderStart(jobId, clip, edit, words, say) {
   if (marks.length > 901) marks = tidy(base)
   const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
   const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: 0, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert,
-    parts: s.parts.map((p) => ({ job: p.job, clip: p.clip, own: p.own, in: p.in, out: p.out, fill: !!p.fill })),
+    parts: filled(s.parts, s.end).map((p) => ({ blank: p.blank, job: p.job, clip: p.clip, own: p.own, in: p.in, out: p.out, fill: !!p.fill })),
     over: [...s.over].sort((a, b) => a.track - b.track).filter((o) => endOf(o, s.end) - o.from > 0.1)
       .map((o) => ({ job: o.job, clip: o.clip, own: o.own, in: o.in, out: o.in + endOf(o, s.end) - o.from, from: o.from, x: o.x, y: o.y, size: o.size, vol: o.vol, fill: !!o.fill })) })
   // Upload 8 at a time. Each lane has its own canvas so frames cannot mix.
@@ -426,7 +426,13 @@ export default function Editor({ jobId, clip }) {
   const call = api
   const video = useRef(null)
   const canvas = useRef(null)
-  const [s, setS] = useState(() => normalise(defaultsFor(clip), jobId, clip))
+  const [s, setRaw] = useState(() => normalise(defaultsFor(clip), jobId, clip))
+  // The length follows the videos, whatever changed them.
+  const [setS] = useState(() => (v) => setRaw((p) => {
+    const n = typeof v === 'function' ? v(p) : v
+    const end = totalOf(n.parts, n.over)
+    return n.end === end ? n : { ...n, end }
+  }))
   const [player] = useState(() => new SeqPlayer())
   video.current = player
   const [words, setWords] = useState(clip.words || [])
@@ -492,39 +498,42 @@ export default function Editor({ jobId, clip }) {
   }
   const freeTrack = (list, from, to) => { let k = 1; while (list.some((o) => o.track === k && o.from < to && o.from + o.out - o.in > from)) k += 1; return k }
   const tidy = (v) => Math.round(v * 100) / 100
-  // Main track -> its own track. The main track closes the gap.
+  // Main track -> its own track. The other pieces stay where they are.
   const lifted = (base, p, from, track) => {
-    const next = withParts(base, base.parts.filter((o) => o.id !== p.id))
-    const at = tidy(Math.max(0, Math.min(from, next.end - 0.3)))
-    return { ...next, over: [...next.over, { x: 50, y: 50, size: 100, vol: 1, captions: true, ...p, from: at, track: track || freeTrack(next.over, at, at + p.out - p.in) }] }
+    const i = base.parts.findIndex((o) => o.id === p.id)
+    const parts = base.parts.filter((o) => o.id !== p.id)
+    if (parts[i]) parts[i] = { ...parts[i], gap: (parts[i].gap || 0) + (p.gap || 0) + p.out - p.in }
+    const at = tidy(Math.max(0, from))
+    return { ...base, parts, over: [...base.over, { x: 50, y: 50, size: 100, vol: 1, captions: true, ...p, gap: 0, from: at, track: track || freeTrack(next.over, at, at + p.out - p.in) }] }
   }
   // Own track -> main track, at the nearest join.
   const lowered = (base, o, from) => {
-    const at = offsets(base.parts), k = base.parts.findIndex((p, i) => from < at[i] + (p.out - p.in) / 2)
-    const next = [...base.parts]
-    next.splice(k < 0 ? next.length : k, 0, o)
+    const at = offsets(base.parts)
+    const next = place([...base.parts.map((part, i) => ({ part, at: at[i] })), { part: o, at: Math.max(0, from) }])
     setWords((w) => w.map((x) => (x.src === o.src && x.auto ? { ...x, layer: 0, auto: false, cap: { ...x.cap, y: undefined } } : x)))
-    return withParts({ ...base, over: base.over.filter((v) => v.id !== o.id) }, next)
+    return { ...base, parts: next, over: base.over.filter((v) => v.id !== o.id) }
   }
   // Edge drags trim a piece; dragging the middle moves it to another place in the order.
   const dragPart = (p) => (edge, d, a, b, to) => {
     if (edge === 'move' && to?.kind === 'over' && s.parts.length > 1) { setS(lifted(s, p, a + d, Math.max(1, to.track))); return }
-    let next
-    if (edge === 'from') next = s.parts.map((o) => (o.id === p.id ? { ...o, in: tidy(Math.min(Math.max(p.in + d, 0), p.out - 0.3)) } : o))
-    else if (edge === 'to') next = s.parts.map((o) => (o.id === p.id ? { ...o, out: tidy(Math.max(Math.min(p.out + d, p.dur), p.in + 0.3)) } : o))
-    else {
-      const rest = s.parts.filter((o) => o.id !== p.id), at = offsets(rest), mid = (a + b) / 2 + d - (b - a) / 2
-      const k = rest.findIndex((o, i) => mid < at[i] + (o.out - o.in) / 2)
-      next = [...rest]
-      next.splice(k < 0 ? rest.length : k, 0, p)
+    if (edge === 'move') {
+      const at = offsets(s.parts)
+      setS({ ...s, parts: place(s.parts.map((part, i) => ({ part, at: part.id === p.id ? Math.max(0, a + d) : at[i] }))) })
+      return
     }
+    const next = s.parts.map((o) => {
+      if (o.id !== p.id) return o
+      if (edge === 'to') return { ...o, out: tidy(Math.max(Math.min(p.out + d, p.dur), p.in + 0.3)) }
+      const start = tidy(Math.min(Math.max(p.in + d, 0), p.out - 0.3))
+      return { ...o, in: start, gap: p.gap ? Math.max(0, p.gap + start - p.in) : 0 }   // after a gap, the right end stays put
+    })
     setS(withParts(s, next))
   }
   // A video on its own track: move it anywhere, onto another track or down to the main one.
   const dragOver = (o) => (edge, d, a, b, to) => {
     if (edge === 'move') {
-      const from = tidy(Math.max(0, Math.min(a + d, s.end - 0.3)))
-      if (to?.kind === 'main') { setS(lowered(s, o, from + (b - a) / 2)); return }
+      const from = tidy(Math.max(0, a + d))
+      if (to?.kind === 'main') { setS(lowered(s, o, from)); return }
       editOver(o.id, { from, track: to?.kind === 'over' ? Math.max(1, to.track) : o.track })
     } else if (edge === 'from') {
       const k = Math.min(Math.max(d, -o.in, -o.from), o.out - o.in - 0.3)
@@ -534,7 +543,7 @@ export default function Editor({ jobId, clip }) {
   const moveVideo = (id, dir) => {
     const p = s.parts.find((o) => o.id === id), o = s.over.find((v) => v.id === id)
     if (p && dir > 0 && s.parts.length > 1) setS(lifted(s, p, offsets(s.parts)[s.parts.indexOf(p)], 0))
-    else if (o && o.track + dir < 1) setS(lowered(s, o, o.from + (o.out - o.in) / 2))
+    else if (o && o.track + dir < 1) setS(lowered(s, o, o.from))
     else if (o) editOver(o.id, { track: o.track + dir })
   }
   const splitOver = (o) => {
@@ -548,7 +557,7 @@ export default function Editor({ jobId, clip }) {
     const o = s.over.find((v) => v.id === id)
     if (!o) return duplicatePart(s.parts.find((p) => p.id === id))
     const src = copyOf(o.src, words.filter((w) => (w.src || 'main') === o.src)), nid = uid()
-    const len = o.out - o.in, from = tidy(Math.max(0, Math.min(o.from + len, s.end - len)))
+    const len = o.out - o.in, from = tidy(o.from + len)
     setS((p) => ({ ...p, over: [...p.over, { ...o, id: nid, src, from, track: freeTrack(p.over, from, from + len) }] }))
     return nid
   }
@@ -563,7 +572,7 @@ export default function Editor({ jobId, clip }) {
     if (addTo === 'over') {
       // On its own track at the playhead. Its captions start off, on a second caption track.
       const src = copyOf(null, found)
-      const len = info.out - info.in, from = tidy(Math.max(0, Math.min(t, s.end - len)))
+      const len = info.out - info.in, from = tidy(t)
       setS((p) => ({ ...p, over: [...p.over, { ...info, id, src, from, track: freeTrack(p.over, from, from + len), x: 50, y: 50, size: 100, vol: 1, captions: false }] }))
       setPartId(id)
       return
@@ -766,13 +775,13 @@ export default function Editor({ jobId, clip }) {
       const v = video.current
       if (v && canvas.current) {
         v.over = s.over
-        v.setParts(s.parts)
+        if (v.from !== s.parts || v.until !== s.end) { v.from = s.parts; v.until = s.end; v.setParts(filled(s.parts, s.end)) }
         v.tick()
         v.syncOver()
         syncAudio(v)
         if (timeRef.current) timeRef.current.textContent = `${fmt(Math.max(0, v.currentTime - s.start))} / ${fmt(s.end - s.start)}`
-        playhead.current.style.left = `${(v.currentTime / total) * 100}%`
-        draw(canvas.current.getContext('2d'), v.currentTime, s, caps, imgs.current, v.el)
+        playhead.current.style.left = `${(v.currentTime / (Number(playhead.current.dataset.view) || total)) * 100}%`
+        draw(canvas.current.getContext('2d'), v.currentTime, s, caps, imgs.current, v.el || Object.assign(document.createElement('canvas'), { width: 9, height: 16, videoWidth: 9, videoHeight: 16 }))
       }
       frame = requestAnimationFrame(loop)
     }

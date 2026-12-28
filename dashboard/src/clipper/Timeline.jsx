@@ -4,8 +4,8 @@ import { Copy, Film, Magnet, Plus, Redo2, Scissors, Trash2, Undo2, ArrowUp, Arro
 
 const LABEL = 96
 const fmt = (t) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
-const listen = (move) => {
-  const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
+const listen = (move, done) => {
+  const up = () => { done?.(); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
   addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up)
 }
 
@@ -13,6 +13,9 @@ export default function Timeline(p) {
   const { s, setS, words, setWords, caps, total, zoom, setZoom, video, playhead } = p
   const [sel, setSel] = useState(null)   // "kind:id"
   const [snap, setSnap] = useState(true)
+  const [held, setHeld] = useState(null)
+  // The ruler runs past the end, so there is always room to drag things later. It holds still during a drag.
+  const view = held ?? total + Math.max(4, total * 0.5)
   const now = () => video.current?.currentTime || 0
   const seek = (t) => { if (video.current) video.current.currentTime = Math.min(Math.max(t, 0), total) }
   const [kind, id] = (sel || ':').split(':')
@@ -103,7 +106,7 @@ export default function Timeline(p) {
   // Click anywhere to move the playhead; keep holding to scrub.
   const scrub = (ev) => {
     const box = ev.currentTarget.closest('[data-content]')
-    const at = (x) => { const r = box.getBoundingClientRect(); seek(((x - r.left - LABEL) / (r.width - LABEL)) * total) }
+    const at = (x) => { const r = box.getBoundingClientRect(); seek(((x - r.left - LABEL) / (r.width - LABEL)) * view) }
     if (ev.clientX - box.parentElement.getBoundingClientRect().left < LABEL) return
     if (ev.target.matches('[data-lane]')) setSel(null)
     at(ev.clientX)
@@ -114,8 +117,8 @@ export default function Timeline(p) {
     ev.stopPropagation(); ev.preventDefault()
     setSel(bar.key); bar.pick()
     const r = ev.target.closest('[data-lane]').getBoundingClientRect(), x = ev.clientX
-    if (part === 'move') seek(((x - r.left) / r.width) * total)
-    const near = (8 / r.width) * total
+    if (part === 'move') seek(((x - r.left) / r.width) * view)
+    const near = (8 / r.width) * view
     const points = [0, total, now(), ...bars.filter((b) => b.key !== bar.key).flatMap((b) => [b.from, b.to])]
     const drag = bar.drag, y = ev.clientY
     // Row positions are read once, so rows appearing or going during a drag cannot make it jump.
@@ -136,7 +139,7 @@ export default function Timeline(p) {
     }
     listen((m) => {
       if (Math.abs(m.clientX - x) < 3 && Math.abs(m.clientY - y) < 8) return
-      let d = ((m.clientX - x) / r.width) * total
+      let d = ((m.clientX - x) / r.width) * view
       if (snap) {
         const edges = part === 'from' ? [bar.from] : part === 'to' ? [bar.to] : [bar.from, bar.to]
         let best = near
@@ -145,7 +148,8 @@ export default function Timeline(p) {
       }
       const target = part === 'move' && Math.abs(m.clientY - y) > 18 ? targetAt(m.clientY) : null
       drag(part, d, bar.from, bar.to, target)
-    })
+    }, () => setHeld(null))
+    setHeld(view)
   }
 
   // Rows, front layer first: text and images, hook, captions, videos on their own tracks, the main video, sounds.
@@ -167,7 +171,7 @@ export default function Timeline(p) {
   over.reverse().forEach(([t, g]) => add(`Video ${t + 1}`, 'bg-indigo-600', 'over', t,
     g.map((o) => ({ key: `over:${o.id}`, from: o.from, to: endOf(o, total), label: `${o.name} ${(o.out - o.in).toFixed(1)}s`, drag: p.dragOver(o), pick: () => p.pickPart(o.id) }))))
   const at = offsets(s.parts)
-  add('Main video', 'bg-sky-700', 'main', 0, s.parts.map((o, i) => ({ key: `part:${o.id}`, from: at[i], to: at[i + 1], label: `${o.name} ${(o.out - o.in).toFixed(1)}s`, drag: p.dragPart(o), pick: () => p.pickPart(o.id) })))
+  add('Main video', 'bg-sky-700', 'main', 0, s.parts.map((o, i) => ({ key: `part:${o.id}`, from: at[i], to: at[i] + o.out - o.in, label: `${o.name} ${(o.out - o.in).toFixed(1)}s`, drag: p.dragPart(o), pick: () => p.pickPart(o.id) })))
   audio.forEach(([t, g]) => add('Audio', 'bg-teal-700', 'audio', t,
     g.map((a) => ({ key: `audio:${a.id}`, from: a.from, to: a.to, label: a.name, drag: p.dragAudio(a), pick: () => p.pick('audio', a.id) }))))
   const bars = lanes.flatMap((l) => l.bars)
@@ -176,7 +180,7 @@ export default function Timeline(p) {
     <button type="button" aria-label={label} title={label} onClick={onClick} disabled={disabled}
       className={`shrink-0 rounded-lg p-2 hover:bg-white/10 disabled:opacity-30 ${on ? 'text-brass' : 'text-ink2'}`}><Icon size={16} /></button>
   )
-  const every = total / zoom > 60 ? 10 : total / zoom > 25 ? 5 : total / zoom > 8 ? 2 : 0.5
+  const every = view / zoom > 60 ? 10 : view / zoom > 25 ? 5 : view / zoom > 8 ? 2 : 0.5
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-[#222428] px-2 py-1">
@@ -200,8 +204,8 @@ export default function Timeline(p) {
           <div className="sticky top-0 z-30 flex h-7 border-b border-[#222428] bg-[#17181b]">
             <span className="sticky left-0 z-10 shrink-0 bg-[#17181b]" style={{ width: LABEL }} />
             <div className="relative grow cursor-ew-resize touch-none">
-              {Array.from({ length: Math.floor(total / every) + 1 }, (_, i) => i * every).map((t) => (
-                <span key={t} className="absolute inset-y-0 border-l border-[#33363c] pl-1 font-mono text-[10px] text-muted" style={{ left: `${(t / total) * 100}%` }}>{fmt(t)}</span>
+              {Array.from({ length: Math.floor(view / every) + 1 }, (_, i) => i * every).map((t) => (
+                <span key={t} className="absolute inset-y-0 border-l border-[#33363c] pl-1 font-mono text-[10px] text-muted" style={{ left: `${(t / view) * 100}%` }}>{fmt(t)}</span>
               ))}
             </div>
           </div>
@@ -212,7 +216,7 @@ export default function Timeline(p) {
                 {l.bars.map((b) => (
                   <div key={b.key} onPointerDown={down(b, 'move')}
                     className={`absolute inset-y-1 cursor-grab touch-none overflow-hidden whitespace-nowrap rounded-md px-4 text-[11px] font-medium leading-9 text-white ${l.color} ${sel === b.key ? 'z-10 ring-2 ring-white' : 'ring-1 ring-black/40'}`}
-                    style={{ left: `${(b.from / total) * 100}%`, width: `${(Math.max(b.to - b.from, 0) / total) * 100}%` }}>
+                    style={{ left: `${(b.from / view) * 100}%`, width: `${(Math.max(b.to - b.from, 0) / view) * 100}%` }}>
                     <span onPointerDown={down(b, 'from')} className="absolute inset-y-0 left-0 w-2.5 cursor-ew-resize bg-white/60" />
                     {b.label}
                     <span onPointerDown={down(b, 'to')} className="absolute inset-y-0 right-0 w-2.5 cursor-ew-resize bg-white/60" />
@@ -222,7 +226,7 @@ export default function Timeline(p) {
             </div>
           ))}
           <div className="pointer-events-none absolute inset-y-0 right-0 z-10" style={{ left: LABEL }}>
-            <span ref={playhead} className="absolute inset-y-0 w-0.5 bg-brass">
+            <span ref={playhead} data-view={view} className="absolute inset-y-0 w-0.5 bg-brass">
               <i onPointerDown={scrub} className="pointer-events-auto sticky top-0 z-40 -ml-[7px] block h-5 w-4 cursor-ew-resize touch-none rounded-b-full bg-brass" />
             </span>
           </div>
