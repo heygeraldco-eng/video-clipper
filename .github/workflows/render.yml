@@ -27,6 +27,9 @@ jobs:
       CLIP: ${{ inputs.clip }}
       ID: ${{ inputs.export_id }}
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Fetch, render, upload
@@ -94,6 +97,12 @@ jobs:
               ffmpeg -nostdin -v error -i master.mkv "${INPUTS[@]}" -filter_complex "$GRAPH" -map "[vout]" -map "[a]" \
                 -c:v libx264 -preset veryfast -crf 14 -c:a pcm_s16le layered.mkv
               SOURCE=layered.mkv
+            fi
+            if [ -f fx.json ]; then
+              # Effects and transitions, on the finished picture and under the captions.
+              pip install -q "numpy<3" "opencv-python-headless==4.10.0.84"
+              python "$GITHUB_WORKSPACE/fx.py" "$SOURCE" effects.mkv fx.json
+              SOURCE=effects.mkv
             fi
           else
             aws s3 cp "s3://$BUCKET/jobs/$JOB/$CLIP/master.mp4" master.mp4 --endpoint-url "$ENDPOINT"
