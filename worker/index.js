@@ -368,8 +368,8 @@ async function api(request, env, url) {
       return fail(400, 'Bad sound settings');
     }
     // The video track. Every value ends up in a shell script, so only plain ids and numbers pass.
-    if (!Array.isArray(parts) || parts.length > 40 || !parts.every((p) => num(p.in, 36000) && num(p.out, 36000) && p.out - p.in > 0.1 &&
-        (p.own ? /^\d+$/.test(p.own) : /^\d{8}-\d{6}-\d+$/.test(p.job) && /^clip_\d+$/.test(p.clip)))) {
+    if (!Array.isArray(parts) || parts.length > 80 || !parts.every((p) => num(p.in, 36000) && num(p.out, 36000) && p.out - p.in > 0.1 &&
+        (p.blank || (p.own ? /^\d+$/.test(p.own) : /^\d{8}-\d{6}-\d+$/.test(p.job) && /^clip_\d+$/.test(p.clip))))) {
       return fail(400, 'Bad video track');
     }
     if (!Array.isArray(over) || over.length > 12 || (over.length && !parts.length) || !over.every((p) => num(p.in, 36000) && num(p.out, 36000) && p.out - p.in > 0.05 &&
@@ -379,7 +379,7 @@ async function api(request, env, url) {
     }
     const source = (p) => (p.own ? `own/${p.own}.mp4` : `jobs/${p.job}/${p.clip}/master.mp4`);
     // One piece of this clip is a plain trim. Anything else is joined into one video first.
-    const one = parts.length === 1 && !parts[0].own && parts[0].job === job && parts[0].clip === clip ? parts[0] : null;
+    const one = parts.length === 1 && !parts[0].blank && !parts[0].own && parts[0].job === job && parts[0].clip === clip ? parts[0] : null;
     const joined = parts.length > 0 && (!one || over.length > 0);
     // Times become relative to the trimmed clip. Input 0 is the video, 1 the overlay, then the sounds.
     const chains = [], ids = [];
@@ -415,7 +415,7 @@ async function api(request, env, url) {
     };
     await put(`projects/${id}/trim.txt`, `${Number(joined ? 0 : one ? one.in : start)} ${(end - start).toFixed(3)}\n`);
     if (joined) await put(`projects/${id}/parts.txt`, parts.map((p) =>
-      `${source(p)} ${Number(p.in).toFixed(3)} ${(p.out - p.in).toFixed(3)} ${p.fill ? 1 : 0}\n`).join(''));
+      `${p.blank ? '-' : source(p)} ${Number(p.in).toFixed(3)} ${(p.out - p.in).toFixed(3)} ${p.fill ? 1 : 0}\n`).join(''));
     // Videos on their own tracks, lowest first: box size and centre in pixels. Their sound is mixed in here,
     // so the "original sound" setting is applied to the main video at the same step.
     if (over.length) {
