@@ -58,6 +58,34 @@ jobs:
             done 3< parts.txt
             ffmpeg -nostdin -v error -f concat -i join.txt -c copy master.mkv
             SOURCE=master.mkv
+            if [ -f over.txt ]; then
+              # Videos on their own tracks go over the main one, in track order.
+              read -r ORIG < orig.txt
+              N=0; V="0:v"; GRAPH="[0:a]volume=$ORIG[a0];"; MIX="[a0]"; INPUTS=()
+              while read -r KEY IN LEN FROM BW BH CX CY FILL VOL MS <&3; do
+                F="src_$(echo "$KEY" | tr '/' '_')"
+                [ -f "$F" ] || aws s3 cp "s3://$BUCKET/$KEY" "$F" --endpoint-url "$ENDPOINT"
+                N=$((N+1))
+                INPUTS+=(-ss "$IN" -t "$LEN" -i "$F")
+                if [ "$FILL" = "1" ]; then
+                  FIT="scale=$BW:$BH:force_original_aspect_ratio=increase,crop=$BW:$BH"
+                else
+                  FIT="scale=$BW:$BH:force_original_aspect_ratio=decrease:force_divisible_by=2"
+                fi
+                END=$(awk "BEGIN{print $FROM+$LEN}")
+                GRAPH+="[$N:v]$FIT,setsar=1,setpts=PTS-STARTPTS+$FROM/TB[o$N];[$V][o$N]overlay=x=$CX-w/2:y=$CY-h/2:eof_action=pass:enable='between(t,$FROM,$END)'[v$N];"
+                V="v$N"
+                if [ -n "$(ffprobe -v error -select_streams a:0 -show_entries stream=index -of csv=p=0 "$F")" ]; then
+                  GRAPH+="[$N:a]aresample=48000,aformat=channel_layouts=stereo,volume=$VOL,adelay=$MS:all=1[a$N];"
+                  MIX+="[a$N]"
+                fi
+              done 3< over.txt
+              COUNT=$(echo "$MIX" | tr -cd '[' | wc -c)
+              GRAPH+="${MIX}amix=inputs=$COUNT:duration=first:normalize=0[a];[$V]format=yuv420p[vout]"
+              ffmpeg -nostdin -v error -i master.mkv "${INPUTS[@]}" -filter_complex "$GRAPH" -map "[vout]" -map "[a]" \
+                -c:v libx264 -preset veryfast -crf 14 -c:a pcm_s16le layered.mkv
+              SOURCE=layered.mkv
+            fi
           else
             aws s3 cp "s3://$BUCKET/jobs/$JOB/$CLIP/master.mp4" master.mp4 --endpoint-url "$ENDPOINT"
             SOURCE=master.mp4
