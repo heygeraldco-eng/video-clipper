@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { offsets, splitPart, uid } from './sequence'
+import { offsets, splitPart, uid, tracked, toTrack, endOf, LAYERS } from './sequence'
 import { Copy, Film, Magnet, Plus, Redo2, Scissors, Trash2, Undo2, ArrowUp, ArrowDown, ZoomIn, ZoomOut } from 'lucide-react'
 
 const LABEL = 96
@@ -27,11 +27,13 @@ export default function Timeline(p) {
     return next
   }
   const piece = kind === 'part' ? s.parts.find((o) => o.id === id) : null
+  const video2 = kind === 'over' ? s.over.find((o) => o.id === id) : null
   const lineY = (g) => g[0].cap?.y ?? s.y
 
   const split = () => {
     const t = now(), rel = t
     // With nothing (or a video piece) selected, the cut goes through the video.
+    if (video2) { p.splitOver(video2); return }
     if (!sel || piece) { const next = splitPart(s.parts, t); if (next) p.changeParts(next); return }
     const cut = (arr, k, more) => arr.flatMap((o) => {
       if ((sel && !(kind === k && o.id === id)) || t < o.from + 0.1 || t > o.to - 0.1) return [o]
@@ -48,37 +50,42 @@ export default function Timeline(p) {
     if (at.length) { const next = pinned(); at.forEach((n) => { next[n].br = true }); setWords(next) }
   }
   const remove = () => {
-    if (piece) p.removePart(id)
+    if (piece || video2) p.removePart(id)
     else if (obj) setS((v) => ({ ...v, [list]: v[list].filter((o) => o.id !== id) }))
     else if (line) { const next = pinned(); line.forEach((w) => { next[w.n].word = '' }); setWords(next) }
     else if (kind === 'hook') setS((v) => ({ ...v, hook: '' }))
     setSel(null)
   }
   const duplicate = () => {
-    if (piece) setSel(`part:${p.duplicatePart(piece)}`)
+    if (piece || video2) setSel(`${kind}:${p.duplicateVideo(id)}`)
     else if (obj) {
       const len = obj.to - obj.from, from = Math.min(obj.to, total - len), nid = uid()
-      setS((v) => ({ ...v, [list]: [...v[list], { ...obj, id: nid, lane: nid, from, to: from + len }] }))
+      // It keeps its track unless it would sit on top of something there.
+      const track = tracked(s[list]).find((o) => o.id === obj.id).track
+      const taken = tracked(s[list]).some((o) => o.track === track && o.from < from + len - 0.05 && o.to > from + 0.05)
+      setS((v) => ({ ...v, [list]: [...tracked(v[list]), { ...obj, id: nid, lane: nid, track: taken ? undefined : track, from, to: from + len }] }))
       setSel(`${kind}:${nid}`)
     } else if (line) {
-      const layer = Math.min((line[0].layer || 0) + 1, 2), y = Math.max(5, lineY(line) - 12)
+      const layer = Math.min((line[0].layer || 0) + 1, LAYERS - 1), y = Math.max(5, lineY(line) - 12)
       const copy = line.map((w, i) => ({ ...words[w.n], layer, br: i === 0, cap: { ...words[w.n].cap, y } }))
       setWords([...pinned(), ...copy])
     }
   }
   const shift = (d) => {
-    if (line) {
-      const layer = Math.min(Math.max((line[0].layer || 0) + d, 0), 2)
+    if (piece || video2) {
+      p.moveVideo(id, d)
+      if (piece && d > 0 && s.parts.length > 1) setSel(`over:${id}`)
+      else if (video2 && video2.track + d < 1) setSel(`part:${id}`)
+    } else if (line) {
+      const layer = Math.min(Math.max((line[0].layer || 0) + d, 0), LAYERS - 1)
       if (layer === (line[0].layer || 0)) return
       const next = pinned(), y = Math.min(95, Math.max(5, lineY(line) - d * 12))
       line.forEach((w) => { next[w.n].layer = layer; next[w.n].cap = { ...next[w.n].cap, y } })
       setWords(next)
-    } else if (obj) setS((v) => {
-      const all = [...v[list]], i = all.findIndex((o) => o.id === id), j = i + d
-      if (!all[j]) return v
-      ;[all[i], all[j]] = [all[j], all[i]]
-      return { ...v, [list]: all }
-    })
+    } else if (obj) {
+      const track = tracked(s[list]).find((o) => o.id === id).track
+      setS((v) => ({ ...v, [list]: toTrack(v[list], id, track + d) }))
+    }
   }
   useEffect(() => {
     const key = (ev) => {
@@ -110,9 +117,25 @@ export default function Timeline(p) {
     if (part === 'move') seek(((x - r.left) / r.width) * total)
     const near = (8 / r.width) * total
     const points = [0, total, now(), ...bars.filter((b) => b.key !== bar.key).flatMap((b) => [b.from, b.to])]
-    const drag = bar.drag
+    const drag = bar.drag, y = ev.clientY
+    // Row positions are read once, so rows appearing or going during a drag cannot make it jump.
+    const content = ev.target.closest('[data-content]')
+    const rows = () => [...content.querySelectorAll('[data-row]')].map((el) => ({ ...el.getBoundingClientRect().toJSON(), kind: el.dataset.kind, track: Number(el.dataset.track) }))
+    const seen = rows()
+    // The row under the pointer. Past the last row of its own kind (above it; below for sounds) means a new track.
+    const targetAt = (cy) => {
+      const family = bar.kind === 'main' ? 'over' : bar.kind, video = family === 'over'
+      const hit = seen.find((o) => cy >= o.top && cy < o.bottom)
+      if (hit && (hit.kind === family || (video && hit.kind === 'main'))) return hit
+      let own = seen.filter((o) => o.kind === family)
+      const empty = !own.length
+      if (empty) own = seen.filter((o) => o.kind === 'main')
+      if (!own.length) return null
+      const past = family === 'audio' ? cy >= Math.max(...own.map((o) => o.bottom)) : cy < Math.min(...own.map((o) => o.top))
+      return past ? { kind: family, track: empty ? 0 : Math.max(...own.map((o) => o.track)) + 1 } : null
+    }
     listen((m) => {
-      if (Math.abs(m.clientX - x) < 3) return
+      if (Math.abs(m.clientX - x) < 3 && Math.abs(m.clientY - y) < 8) return
       let d = ((m.clientX - x) / r.width) * total
       if (snap) {
         const edges = part === 'from' ? [bar.from] : part === 'to' ? [bar.to] : [bar.from, bar.to]
@@ -120,26 +143,32 @@ export default function Timeline(p) {
         for (const e of edges) for (const q of points) if (Math.abs(q - e - d) < Math.abs(best)) best = q - e - d
         if (Math.abs(best) < near) d += best
       }
-      drag(part, d, bar.from, bar.to)
+      const target = part === 'move' && Math.abs(m.clientY - y) > 18 ? targetAt(m.clientY) : null
+      drag(part, d, bar.from, bar.to, target)
     })
   }
 
-  // Lanes, front layer first. Pieces of a split share a lane.
+  // Rows, front layer first: text and images, hook, captions, videos on their own tracks, the main video, sounds.
   const lanes = []
-  const add = (name, color, group) => lanes.push({ name, color, bars: group })
-  const byLane = (arr) => [...arr.reduce((m, o) => m.set(o.lane || o.id, [...(m.get(o.lane || o.id) || []), o]), new Map()).values()]
-  byLane(s.items).reverse().forEach((g) => add(g[0].type === 'text' ? 'Text' : 'Image', g[0].type === 'text' ? 'bg-violet-600' : 'bg-pink-600',
+  const add = (name, color, kind, track, bars) => lanes.push({ name, color, kind, track, bars: bars.map((b) => ({ ...b, kind })) })
+  const byTrack = (arr) => [...arr.reduce((m, o) => m.set(o.track, [...(m.get(o.track) || []), o]), new Map())].sort((a, b) => a[0] - b[0])
+  const items = byTrack(tracked(s.items)), over = byTrack(s.over), audio = byTrack(tracked(s.audio))
+  items.reverse().forEach(([t, g]) => add(g.every((o) => o.type === 'text') ? 'Text' : g.every((o) => o.type === 'image') ? 'Image' : 'Layer', 'bg-violet-600', 'item', t,
     g.map((it) => ({ key: `item:${it.id}`, from: it.from, to: it.to, label: it.text || 'Image', drag: p.dragItem(it), pick: () => p.pick(it.type === 'text' ? 'text' : 'media', it.id) }))))
-  if (s.hook.trim()) add('Hook', 'bg-amber-600', [{ key: 'hook:1', from: s.start + s.hookStart, to: Math.min(s.start + s.hookStart + s.hookSecs, s.end), label: s.hook, drag: p.dragHook, pick: () => p.pick('hook') }])
-  if (s.subs) [2, 1, 0].forEach((l) => {
-    const own = caps.filter((g) => (g[0].layer || 0) === l)
-    if (own.length || l === 0) add(l ? `Captions ${l + 1}` : 'Captions', 'bg-emerald-600', own.map((g) => ({
-      key: `cap:${g[0].n}`, from: s.start + g[0].start, to: s.start + g[g.length - 1].end, label: g.map((w) => w.word).join(' '),
-      drag: (part, d) => p.retime(g, part, d), pick: () => p.pickCap(g[0].n) })))
-  })
+  if (s.hook.trim()) add('Hook', 'bg-amber-600', 'hook', 0, [{ key: 'hook:1', from: s.hookStart, to: Math.min(s.hookStart + s.hookSecs, total), label: s.hook, drag: p.dragHook, pick: () => p.pick('hook') }])
+  if (s.subs) {
+    const used = caps.map((g) => g[0].layer || 0), high = Math.max(0, ...used)
+    for (let l = high; l >= 0; l -= 1) {
+      add(l ? `Captions ${l + 1}` : 'Captions', 'bg-emerald-600', 'cap', l, caps.filter((g) => (g[0].layer || 0) === l).map((g) => ({
+        key: `cap:${g[0].n}`, from: g[0].start, to: g[g.length - 1].end, label: g.map((w) => w.word).join(' '),
+        drag: (part, d, a, b, to) => p.retime(g, part, d, to), pick: () => p.pickCap(g[0].n) })))
+    }
+  }
+  over.reverse().forEach(([t, g]) => add(`Video ${t + 1}`, 'bg-indigo-600', 'over', t,
+    g.map((o) => ({ key: `over:${o.id}`, from: o.from, to: endOf(o, total), label: `${o.name} ${(o.out - o.in).toFixed(1)}s`, drag: p.dragOver(o), pick: () => p.pickPart(o.id) }))))
   const at = offsets(s.parts)
-  add('Video', 'bg-sky-700', s.parts.map((o, i) => ({ key: `part:${o.id}`, from: at[i], to: at[i + 1], label: `${o.name} ${(o.out - o.in).toFixed(1)}s`, drag: p.dragPart(o), pick: () => p.pickPart(o.id) })))
-  byLane(s.audio).forEach((g) => add('Audio', 'bg-teal-700',
+  add('Main video', 'bg-sky-700', 'main', 0, s.parts.map((o, i) => ({ key: `part:${o.id}`, from: at[i], to: at[i + 1], label: `${o.name} ${(o.out - o.in).toFixed(1)}s`, drag: p.dragPart(o), pick: () => p.pickPart(o.id) })))
+  audio.forEach(([t, g]) => add('Audio', 'bg-teal-700', 'audio', t,
     g.map((a) => ({ key: `audio:${a.id}`, from: a.from, to: a.to, label: a.name, drag: p.dragAudio(a), pick: () => p.pick('audio', a.id) }))))
   const bars = lanes.flatMap((l) => l.bars)
 
@@ -154,10 +183,10 @@ export default function Timeline(p) {
         {btn('Undo', Undo2, () => p.step(-1))}
         {btn('Redo', Redo2, () => p.step(1))}
         {btn('Split at playhead (S)', Scissors, split)}
-        {btn('Duplicate (Ctrl+D)', Copy, duplicate, !obj && !line && !piece)}
-        {btn('Move layer up', ArrowUp, () => shift(1), !obj && !line)}
-        {btn('Move layer down', ArrowDown, () => shift(-1), !obj && !line)}
-        {btn('Delete (Del)', Trash2, remove, !obj && !line && kind !== 'hook' && !(piece && s.parts.length > 1))}
+        {btn('Duplicate (Ctrl+D)', Copy, duplicate, !obj && !line && !piece && !video2)}
+        {btn('Move layer up', ArrowUp, () => shift(1), !obj && !line && !piece && !video2)}
+        {btn('Move layer down', ArrowDown, () => shift(-1), !obj && !line && !video2)}
+        {btn('Delete (Del)', Trash2, remove, !obj && !line && kind !== 'hook' && !video2 && !(piece && s.parts.length > 1))}
         {btn('Snapping', Magnet, () => setSnap(!snap), false, snap)}
         {btn('Add a clip', Film, p.addClip)}
         {btn('Add text', Plus, p.addText)}
@@ -176,8 +205,8 @@ export default function Timeline(p) {
               ))}
             </div>
           </div>
-          {lanes.map((l, i) => (
-            <div key={`${l.name}${i}`} className="flex h-11 border-b border-[#222428]">
+          {lanes.map((l) => (
+            <div key={`${l.kind}${l.track}`} data-row data-kind={l.kind} data-track={l.track} className="flex h-11 border-b border-[#222428]">
               <span className="sticky left-0 z-20 flex shrink-0 items-center border-r border-[#222428] bg-[#17181b] px-3 text-xs text-muted" style={{ width: LABEL }}>{l.name}</span>
               <div data-lane className="relative grow">
                 {l.bars.map((b) => (

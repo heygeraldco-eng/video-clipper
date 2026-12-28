@@ -4,7 +4,7 @@ import { api, upload } from './api'
 import Library from './Library'
 import Timeline from './Timeline'
 import Clips from './Clips'
-import { SeqPlayer, normalise, withParts, lengthOf, offsets, splitPart, partAt, urlOf, uid } from './sequence'
+import { SeqPlayer, normalise, withParts, lengthOf, offsets, splitPart, partAt, urlOf, uid, tracked, toTrack, endOf, LAYERS } from './sequence'
 import TextPanel, { TextStyles } from './TextPanel'
 import { drawText, textMarks, loadTextFonts } from './textfx'
 
@@ -272,7 +272,7 @@ function draw(ctx, t, s, caps, imgs, video) {
       }
     })
   }
-  for (const it of s.items) {
+  for (const it of tracked(s.items).sort((a, b) => a.track - b.track)) {
     if (t < it.from - s.start || t >= it.to - s.start) continue
     ctx.save()
     ctx.translate((W * it.x) / 100, (H * it.y) / 100)
@@ -289,7 +289,7 @@ function draw(ctx, t, s, caps, imgs, video) {
     text(s.hook.trim().split(/\s+/).map((word) => ({ word })), s.hookSize, H * s.hookY / 100, () => HOOKS[s.hookStyle][1], HOOKS[s.hookStyle][0])
   }
   if (!s.subs) return
-  for (const layer of [0, 1, 2]) {
+  for (const layer of TRACKS) {
   const own = caps.filter((g) => (g[0].layer || 0) === layer)
   const i = lineAt(own, t)
   if (i < 0) continue
@@ -329,13 +329,16 @@ export const pickLook = (s) => Object.fromEntries(LOOK_KEYS.map((k) => [k, s[k]]
 // Words of one piece, moved to where the piece sits in the finished video. n is the place in the full list.
 const layerCaps = (s, words, layer) => {
   const at = offsets(s.parts)
-  return s.parts.flatMap((p, i) => groups(words.map((w, n) => ({ ...w, n }))
+  const shown = [...s.parts.map((p, i) => [p, at[i]]), ...(s.over || []).filter((o) => o.captions).map((o) => [{ ...o, out: o.in + endOf(o, s.end) - o.from }, o.from])]
+  return shown.flatMap(([p, start]) => groups(words.map((w, n) => ({ ...w, n }))
     .filter((w) => (w.src || 'main') === p.src && (w.layer || 0) === layer && w.word.trim() && (w.start + w.end) / 2 >= p.in && (w.start + w.end) / 2 < p.out)
     .sort((a, b) => a.start - b.start)
-    .map((w) => ({ ...w, word: w.word.trim(), max: p.dur, start: at[i] + Math.max(0, w.start - p.in), end: at[i] + Math.min(w.end, p.out) - p.in }))))
+    .map((w) => ({ ...w, word: w.word.trim(), max: p.dur, start: start + Math.max(0, w.start - p.in), end: start + Math.min(w.end, p.out) - p.in }))).sort((a, b) => a[0].start - b[0].start))
+    .sort((a, b) => a[0].start - b[0].start)
 }
 
-const captionsOf = (s, words) => [0, 1, 2].flatMap((l) => layerCaps(s, words, l))
+const TRACKS = [...Array(LAYERS).keys()]
+const captionsOf = (s, words) => TRACKS.flatMap((l) => layerCaps(s, words, l))
 
 // Draws every overlay picture, uploads them and starts the render on GitHub. Returns the export id.
 export async function renderStart(jobId, clip, edit, words, say) {
@@ -365,7 +368,9 @@ export async function renderStart(jobId, clip, edit, words, say) {
   if (marks.length > 901) marks = tidy(base)
   const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
   const job = await api('/exports', 'POST', { job: jobId, clip: clip.id, start: 0, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert,
-    parts: s.parts.map((p) => ({ job: p.job, clip: p.clip, own: p.own, in: p.in, out: p.out, fill: !!p.fill })) })
+    parts: s.parts.map((p) => ({ job: p.job, clip: p.clip, own: p.own, in: p.in, out: p.out, fill: !!p.fill })),
+    over: [...s.over].sort((a, b) => a.track - b.track).filter((o) => endOf(o, s.end) - o.from > 0.1)
+      .map((o) => ({ job: o.job, clip: o.clip, own: o.own, in: o.in, out: o.in + endOf(o, s.end) - o.from, from: o.from, x: o.x, y: o.y, size: o.size, vol: o.vol, fill: !!o.fill })) })
   // Upload 8 at a time. Each lane has its own canvas so frames cannot mix.
   let next = 0, sent = 0
   await Promise.all(Array.from({ length: 8 }, async () => {
@@ -478,9 +483,32 @@ export default function Editor({ jobId, clip }) {
   const changeParts = (next) => setS((p) => withParts(p, typeof next === 'function' ? next(p.parts) : next))
   const [partId, setPartId] = useState(null)
   const part = s.parts.find((p) => p.id === partId)
+  const layer = s.over.find((o) => o.id === partId)
+  const editOver = (id, change) => setS((p) => ({ ...p, over: p.over.map((o) => (o.id === id ? { ...o, ...change } : o)) }))
+  // Switched on, they start higher on a second caption track so they do not cover the main ones.
+  const showCaptions = (o, on) => {
+    if (on) setWords((w) => w.map((x) => (x.src === o.src && !x.layer && !x.cap?.y ? { ...x, layer: 1, cap: { ...x.cap, y: 35 }, auto: true } : x)))
+    editOver(o.id, { captions: on })
+  }
+  const freeTrack = (list, from, to) => { let k = 1; while (list.some((o) => o.track === k && o.from < to && o.from + o.out - o.in > from)) k += 1; return k }
+  const tidy = (v) => Math.round(v * 100) / 100
+  // Main track -> its own track. The main track closes the gap.
+  const lifted = (base, p, from, track) => {
+    const next = withParts(base, base.parts.filter((o) => o.id !== p.id))
+    const at = tidy(Math.max(0, Math.min(from, next.end - 0.3)))
+    return { ...next, over: [...next.over, { x: 50, y: 50, size: 100, vol: 1, captions: true, ...p, from: at, track: track || freeTrack(next.over, at, at + p.out - p.in) }] }
+  }
+  // Own track -> main track, at the nearest join.
+  const lowered = (base, o, from) => {
+    const at = offsets(base.parts), k = base.parts.findIndex((p, i) => from < at[i] + (p.out - p.in) / 2)
+    const next = [...base.parts]
+    next.splice(k < 0 ? next.length : k, 0, o)
+    setWords((w) => w.map((x) => (x.src === o.src && x.auto ? { ...x, layer: 0, auto: false, cap: { ...x.cap, y: undefined } } : x)))
+    return withParts({ ...base, over: base.over.filter((v) => v.id !== o.id) }, next)
+  }
   // Edge drags trim a piece; dragging the middle moves it to another place in the order.
-  const dragPart = (p) => (edge, d, a, b) => {
-    const tidy = (v) => Math.round(v * 100) / 100
+  const dragPart = (p) => (edge, d, a, b, to) => {
+    if (edge === 'move' && to?.kind === 'over' && s.parts.length > 1) { setS(lifted(s, p, a + d, Math.max(1, to.track))); return }
     let next
     if (edge === 'from') next = s.parts.map((o) => (o.id === p.id ? { ...o, in: tidy(Math.min(Math.max(p.in + d, 0), p.out - 0.3)) } : o))
     else if (edge === 'to') next = s.parts.map((o) => (o.id === p.id ? { ...o, out: tidy(Math.max(Math.min(p.out + d, p.dur), p.in + 0.3)) } : o))
@@ -492,15 +520,55 @@ export default function Editor({ jobId, clip }) {
     }
     setS(withParts(s, next))
   }
+  // A video on its own track: move it anywhere, onto another track or down to the main one.
+  const dragOver = (o) => (edge, d, a, b, to) => {
+    if (edge === 'move') {
+      const from = tidy(Math.max(0, Math.min(a + d, s.end - 0.3)))
+      if (to?.kind === 'main') { setS(lowered(s, o, from + (b - a) / 2)); return }
+      editOver(o.id, { from, track: to?.kind === 'over' ? Math.max(1, to.track) : o.track })
+    } else if (edge === 'from') {
+      const k = Math.min(Math.max(d, -o.in, -o.from), o.out - o.in - 0.3)
+      editOver(o.id, { in: tidy(o.in + k), from: tidy(o.from + k) })
+    } else editOver(o.id, { out: tidy(Math.max(o.in + 0.3, Math.min(o.in + (b - a) + d, o.dur))) })
+  }
+  const moveVideo = (id, dir) => {
+    const p = s.parts.find((o) => o.id === id), o = s.over.find((v) => v.id === id)
+    if (p && dir > 0 && s.parts.length > 1) setS(lifted(s, p, offsets(s.parts)[s.parts.indexOf(p)], 0))
+    else if (o && o.track + dir < 1) setS(lowered(s, o, o.from + (o.out - o.in) / 2))
+    else if (o) editOver(o.id, { track: o.track + dir })
+  }
+  const splitOver = (o) => {
+    const t = player.currentTime, q = tidy(o.in + t - o.from)
+    if (t < o.from + 0.2 || o.out - q < 0.2) return
+    setS((p) => ({ ...p, over: p.over.flatMap((v) => (v.id === o.id ? [{ ...v, out: q }, { ...v, id: uid(), in: q, from: tidy(t) }] : [v])) }))
+  }
   // A second copy of a file gets its own captions, so editing one does not change the other.
   const copyOf = (src, list) => { const id = uid(); setWords((w) => [...w, ...list.map((o) => ({ ...o, src: id }))]); return id }
+  const duplicateVideo = (id) => {
+    const o = s.over.find((v) => v.id === id)
+    if (!o) return duplicatePart(s.parts.find((p) => p.id === id))
+    const src = copyOf(o.src, words.filter((w) => (w.src || 'main') === o.src)), nid = uid()
+    const len = o.out - o.in, from = tidy(Math.max(0, Math.min(o.from + len, s.end - len)))
+    setS((p) => ({ ...p, over: [...p.over, { ...o, id: nid, src, from, track: freeTrack(p.over, from, from + len) }] }))
+    return nid
+  }
   const duplicatePart = (p) => {
     const src = copyOf(p.src, words.filter((w) => (w.src || 'main') === p.src)), nid = uid()
     changeParts((parts) => parts.flatMap((o) => (o.id === p.id ? [o, { ...o, id: nid, src }] : [o])))
     return nid
   }
+  const [addTo, setAddTo] = useState('over')
   const addPart = ({ words: found = [], ...info }) => {
-    const t = player.currentTime, src = copyOf(null, found), id = uid()
+    const t = player.currentTime, id = uid()
+    if (addTo === 'over') {
+      // On its own track at the playhead. Its captions start off, on a second caption track.
+      const src = copyOf(null, found)
+      const len = info.out - info.in, from = tidy(Math.max(0, Math.min(t, s.end - len)))
+      setS((p) => ({ ...p, over: [...p.over, { ...info, id, src, from, track: freeTrack(p.over, from, from + len), x: 50, y: 50, size: 100, vol: 1, captions: false }] }))
+      setPartId(id)
+      return
+    }
+    const src = copyOf(null, found)
     // It goes in at the playhead: the piece there is split unless the playhead is at one of its ends.
     changeParts((parts) => {
       const cut = splitPart(parts, t) || parts
@@ -515,7 +583,8 @@ export default function Editor({ jobId, clip }) {
     const i = partAt(cut, t + 0.01)
     return cut.filter((_, k) => k !== (side === 'before' ? i - 1 : i))
   })
-  const removePart = (id) => changeParts((parts) => (parts.length > 1 ? parts.filter((p) => p.id !== id) : parts))
+  const removePart = (id) => (s.over.some((o) => o.id === id) ? setS((p) => ({ ...p, over: p.over.filter((o) => o.id !== id) }))
+    : changeParts((parts) => (parts.length > 1 ? parts.filter((p) => p.id !== id) : parts)))
   const resetParts = () => changeParts([{ id: 'p0', src: 'main', job: jobId, clip: clip.id, in: clip.in, out: clip.out, dur: clip.master_duration, name: 'Clip' }])
   const dragHook = (part, d, a, b) => setS((p) => {
     const x = a - p.start, y = b - p.start, len = p.end - p.start
@@ -569,17 +638,31 @@ export default function Editor({ jobId, clip }) {
       const h = it.type === 'image' ? (w * (img?.height || 1)) / (img?.width || 1) : it.size * 1.5
       return Math.abs(px - (W * it.x) / 100) < w / 2 && Math.abs(py - (H * it.y) / 100) < h / 2
     })
-    if (!hit) { if (v.paused) v.play(); else v.pause(); return }
+    if (!hit) {
+      const o = [...s.over].sort((a, b) => b.track - a.track).find((q) => v.currentTime >= q.from && v.currentTime < endOf(q, s.end) &&
+        Math.abs(px - (W * q.x) / 100) < (W * q.size) / 200 && Math.abs(py - (H * q.y) / 100) < (H * q.size) / 200)
+      // A full-screen video still lets a tap play and pause.
+      if (!o || o.size >= 100) { if (v.paused) v.play(); else v.pause(); return }
+      v.pause(); setTool('clip'); setPartId(o.id)
+      const ox = ev.clientX, oy = ev.clientY
+      const drag = (m) => editOver(o.id, { x: clamp(o.x + ((m.clientX - ox) / r.width) * 100, 0, 100), y: clamp(o.y + ((m.clientY - oy) / r.height) * 100, 0, 100) })
+      const stop = () => { removeEventListener('pointermove', drag); removeEventListener('pointerup', stop); removeEventListener('pointercancel', stop) }
+      addEventListener('pointermove', drag); addEventListener('pointerup', stop); addEventListener('pointercancel', stop)
+      return
+    }
     setPicked(hit.id); v.pause()
     const x = ev.clientX, y = ev.clientY
     const move = (m) => editItem(hit.id, { x: clamp(hit.x + ((m.clientX - x) / r.width) * 100, 0, 100), y: clamp(hit.y + ((m.clientY - y) / r.height) * 100, 0, 100) })
     const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up) }
     addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up)
   }
-  const dragItem = (it) => (part, d, a, b) => {
+  const dragItem = (it) => (part, d, a, b, to) => {
     if (part === 'from') editItem(it.id, { from: clamp(a + d, 0, b - 0.3) })
     else if (part === 'to') editItem(it.id, { to: clamp(b + d, a + 0.3, total) })
-    else { const from = clamp(a + d, 0, total - (b - a)); editItem(it.id, { from, to: from + b - a }) }
+    else { const from = clamp(a + d, 0, total - (b - a)); setS((p) => {
+        const list = p.items.map((o) => (o.id === it.id ? { ...o, from, to: from + b - a } : o))
+        return { ...p, items: to?.kind === 'item' ? toTrack(list, it.id, to.track) : list }
+      }) }
   }
 
   const players = useRef({})
@@ -621,23 +704,33 @@ export default function Editor({ jobId, clip }) {
     } catch (err) { setStatus(`Sound not added: ${err.message}`) }
   }
   // Left edge trims the start of the sound, right edge the end.
-  const dragAudio = (a) => (part, d) => {
+  const dragAudio = (a) => (part, d, x, y, to) => {
     if (part === 'from') {
       const k = Math.min(Math.max(d, -a.offset, -a.from), a.to - a.from - 0.3)
       editAudio(a.id, { from: a.from + k, offset: a.offset + k })
     } else if (part === 'to') editAudio(a.id, { to: Math.min(Math.max(a.to + d, a.from + 0.3), a.from + a.dur - a.offset, total) })
-    else { const from = clamp(a.from + d, 0, total - (a.to - a.from)); editAudio(a.id, { from, to: from + a.to - a.from }) }
+    else { const from = clamp(a.from + d, 0, total - (a.to - a.from)); setS((p) => {
+        const list = p.audio.map((o) => (o.id === a.id ? { ...o, from, to: from + a.to - a.from } : o))
+        return { ...p, audio: to?.kind === 'audio' ? toTrack(list, a.id, to.track) : list }
+      }) }
   }
 
   const editWord = (n, change) => setWords((p) => p.map((w, i) => (i === n ? { ...w, ...change } : w)))
   // Move a whole line, or set where it starts or ends. `words` is as it was when the drag began.
-  const retime = (g, part, d) => {
+  const retime = (g, part, d, to) => {
+    const old = g[0].layer || 0, track = part === 'move' && to?.kind === 'cap' ? Math.min(Math.max(to.track, 0), LAYERS - 1) : old
     const first = g[0].n, last = g[g.length - 1].n, ids = new Set(g.map((w) => w.n))
     const a = words[first], b = words[last]
     const max = g[0].max
     if (part === 'move') d = Math.min(Math.max(d, -a.start), max - b.end)
     setWords(words.map((w, i) => {
-      if (part === 'move') return ids.has(i) ? { ...w, start: w.start + d, end: w.end + d } : w
+      if (part === 'move') {
+        if (!ids.has(i)) return w
+        const moved = { ...w, start: w.start + d, end: w.end + d }
+        if (track === old) return moved
+        const y = Math.min(95, Math.max(5, (g[0].cap?.y ?? s.y) - (track - old) * 12))
+        return { ...moved, layer: track, br: i === first, cap: { ...w.cap, y } }
+      }
       if (part === 'from' && i === first) return { ...w, start: clamp(a.start + d, 0, a.end - 0.1) }
       if (part === 'to' && i === last) return { ...w, end: clamp(b.end + d, b.start + 0.1, max) }
       return w
@@ -672,8 +765,10 @@ export default function Editor({ jobId, clip }) {
     const loop = () => {
       const v = video.current
       if (v && canvas.current) {
+        v.over = s.over
         v.setParts(s.parts)
         v.tick()
+        v.syncOver()
         syncAudio(v)
         if (timeRef.current) timeRef.current.textContent = `${fmt(Math.max(0, v.currentTime - s.start))} / ${fmt(s.end - s.start)}`
         playhead.current.style.left = `${(v.currentTime / total) * 100}%`
@@ -766,8 +861,8 @@ export default function Editor({ jobId, clip }) {
         </label>
       ))}
       <div className="flex flex-wrap gap-2">
-        <button type="button" className={chip} onClick={() => addItem({ ...item, id: `${Date.now()}`, y: Math.min(100, item.y + 8) })}>Duplicate</button>
-        <button type="button" className={chip} onClick={() => setS((p) => ({ ...p, items: [...p.items.filter((it) => it.id !== item.id), item] }))}>To front</button>
+        <button type="button" className={chip} onClick={() => addItem({ ...item, id: `${Date.now()}`, lane: undefined, track: undefined, y: Math.min(100, item.y + 8) })}>Duplicate</button>
+        <button type="button" className={chip} onClick={() => setS((p) => ({ ...p, items: toTrack(p.items, item.id, Math.max(...tracked(p.items).map((it) => it.track)) + 1) }))}>To front</button>
         <button type="button" className={`${chip} !text-danger`} onClick={() => setS((p) => ({ ...p, items: p.items.filter((it) => it.id !== item.id) }))}><Trash2 size={13} />Delete</button>
       </div>
     </div>
@@ -776,7 +871,12 @@ export default function Editor({ jobId, clip }) {
   const panel = (
     <div className="space-y-3">
       {tool === 'clip' && (<>
-        <p className="text-xs text-muted">{s.parts.length} piece{s.parts.length > 1 ? 's' : ''}, {length.toFixed(1)} s. New videos go in at the playhead.</p>
+        <p className="text-xs text-muted">New videos go in at the playhead.</p>
+        <div className="grid grid-cols-2 gap-1 rounded-lg bg-black/30 p-1">
+          {[['over', 'Own track'], ['main', 'Main track']].map(([v, name]) => (
+            <button key={v} type="button" onClick={() => setAddTo(v)} className={`rounded-md py-1.5 text-xs ${addTo === v ? 'bg-[#24262b] text-ink' : 'text-muted'}`}>{name}</button>
+          ))}
+        </div>
         <Clips onAdd={addPart} />
       </>)}
       {tool === 'media' && (<>
@@ -828,7 +928,7 @@ export default function Editor({ jobId, clip }) {
     <div className="space-y-3">
       {tool === 'clip' && (<>
         <p className="text-sm text-ink">Video length <b>{length.toFixed(1)} s</b></p>
-        <p className="text-xs text-muted">On the Video track: drag a piece to reorder it, or drag its white ends to trim or bring footage back. S splits at the playhead.</p>
+        <p className="text-xs text-muted">Drag any bar left, right, up or down. Drag its white ends to trim or bring footage back. S splits the selected video.</p>
         <div className="grid grid-cols-2 gap-2">
           <button type="button" className={chip} onClick={() => cutAt('before')}>Cut before playhead</button>
           <button type="button" className={chip} onClick={() => cutAt('after')}>Cut after playhead</button>
@@ -839,7 +939,27 @@ export default function Editor({ jobId, clip }) {
             <div className="flex flex-wrap gap-2">
               <button type="button" className={chip} onClick={() => changeParts((parts) => parts.map((o) => (o.id === part.id ? { ...o, fill: !o.fill } : o)))}>{part.fill ? 'Show the whole picture' : 'Fill the screen'}</button>
               <button type="button" className={chip} onClick={() => setPartId(duplicatePart(part))}>Duplicate</button>
+              <button type="button" className={chip} disabled={s.parts.length < 2} onClick={() => moveVideo(part.id, 1)}>To own track</button>
               <button type="button" className={`${chip} !text-danger`} disabled={s.parts.length < 2} onClick={() => removePart(part.id)}><Trash2 size={13} />Delete</button>
+            </div>
+          </div>
+        )}
+        {layer && (
+          <div className="space-y-2 rounded-lg bg-[#1f2125]/60 p-3">
+            <p className="truncate text-xs text-ink">{layer.name}</p>
+            {[['Size', 'size', 15, 100], ['Left to right', 'x', 0, 100], ['Top to bottom', 'y', 0, 100], ['Volume', 'vol', 0, 1, 0.1]].map(([name, k, min, max, by = 1]) => (
+              <label key={k} className="block text-xs text-ink2">{name}<span className="float-right text-muted">{layer[k].toFixed(k === 'vol' ? 1 : 0)}</span>
+                <input type="range" className="w-full accent-brass" min={min} max={max} step={by} value={layer[k]} onChange={(ev) => editOver(layer.id, { [k]: Number(ev.target.value) })} />
+              </label>
+            ))}
+            <label className="flex items-center justify-between text-xs text-ink2">Show its captions
+              <input type="checkbox" className="h-4 w-4 accent-brass" checked={!!layer.captions} onChange={(ev) => showCaptions(layer, ev.target.checked)} />
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={chip} onClick={() => editOver(layer.id, { fill: !layer.fill })}>{layer.fill ? 'Show the whole picture' : 'Fill the box'}</button>
+              <button type="button" className={chip} onClick={() => setPartId(duplicateVideo(layer.id))}>Duplicate</button>
+              <button type="button" className={chip} onClick={() => moveVideo(layer.id, -layer.track)}>To main track</button>
+              <button type="button" className={`${chip} !text-danger`} onClick={() => removePart(layer.id)}><Trash2 size={13} />Delete</button>
             </div>
           </div>
         )}
@@ -962,7 +1082,7 @@ export default function Editor({ jobId, clip }) {
   const divider = <span className="h-5 w-px shrink-0 bg-[#2a2d32]" />
 
   const timeline = (
-    <Timeline {...{ s, setS, words, setWords, total, zoom, setZoom, video, playhead, step, retime, dragPart, dragHook, dragItem, dragAudio, changeParts, duplicatePart, removePart }}
+    <Timeline {...{ s, setS, words, setWords, total, zoom, setZoom, video, playhead, step, retime, dragPart, dragOver, dragHook, dragItem, dragAudio, changeParts, duplicateVideo, moveVideo, splitOver, removePart }}
       pickPart={(id) => { setTool('clip'); setPartId(id) }}
       addClip={() => pick('clip')}
       caps={captions()}
@@ -1019,10 +1139,14 @@ export default function Editor({ jobId, clip }) {
             <main className={`${card} flex min-w-0 grow flex-col`}>
               {heading('Player')}
               <div ref={stage} className="flex min-h-0 grow justify-center bg-[#0f1012] p-2">
-                <div className="relative bg-black" style={{ height: '100%', aspectRatio: '9 / 16', maxWidth: '100%' }}>
+                <div className="relative overflow-hidden bg-black" style={{ height: '100%', aspectRatio: '9 / 16', maxWidth: '100%' }}>
                   {[...new Set(s.parts.map(urlOf))].map((url) => (
                     <video key={url} ref={(el) => player.attach(url, el)} src={url} playsInline preload="auto" muted={muted} className="absolute inset-0 h-full w-full opacity-0"
                       onLoadedMetadata={() => player.go(player.currentTime)} />
+                  ))}
+                  {[...s.over].sort((a, b) => a.track - b.track).map((o) => (
+                    <video key={o.id} ref={(el) => player.attachOver(o.id, el)} src={urlOf(o)} playsInline preload="auto" muted={muted} className="pointer-events-none absolute opacity-0"
+                      style={{ left: `${o.x - o.size / 2}%`, top: `${o.y - o.size / 2}%`, width: `${o.size}%`, height: `${o.size}%`, objectFit: o.fill ? 'cover' : 'contain' }} />
                   ))}
                   <canvas ref={canvas} width={W} height={H} className="absolute inset-0 h-full w-full cursor-pointer touch-none" onPointerDown={press} />
                 </div>
