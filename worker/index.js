@@ -357,7 +357,7 @@ async function api(request, env, url) {
   if (au && method === 'GET') return json({ url: `/api/audio-file/${au[1]}` });
 
   if (path === '/exports' && method === 'POST') {
-    const { job, clip, start, end, durations, audio = [], orig = 1, sync = 0, invert = false, parts = [], over = [] } = await request.json().catch(() => ({}));
+    const { job, clip, start, end, durations, audio = [], orig = 1, sync = 0, invert = false, parts = [], over = [], fx = [] } = await request.json().catch(() => ({}));
     if (!/^\d{8}-\d{6}-\d+$/.test(job) || !/^clip_\d+$/.test(clip) || !(start >= 0 && end > start) ||
         !Array.isArray(durations) || !durations.length || durations.length > 900 || !durations.every((d) => d > 0)) {
       return fail(400, 'Bad export request');
@@ -377,10 +377,13 @@ async function api(request, env, url) {
         (p.own ? /^\d+$/.test(p.own) : /^\d{8}-\d{6}-\d+$/.test(p.job) && /^clip_\d+$/.test(p.clip)))) {
       return fail(400, 'Bad video on a second track');
     }
+    if (!Array.isArray(fx) || fx.length > 20000 || (fx.length && !parts.length) || !fx.every((r) => Array.isArray(r) && r.length === 17 && r.every((v) => Number.isFinite(v) && Math.abs(v) <= 100000))) {
+      return fail(400, 'Bad effects');
+    }
     const source = (p) => (p.own ? `own/${p.own}.mp4` : `jobs/${p.job}/${p.clip}/master.mp4`);
     // One piece of this clip is a plain trim. Anything else is joined into one video first.
     const one = parts.length === 1 && !parts[0].blank && !parts[0].own && parts[0].job === job && parts[0].clip === clip ? parts[0] : null;
-    const joined = parts.length > 0 && (!one || over.length > 0);
+    const joined = parts.length > 0 && (!one || over.length > 0 || fx.length > 0);
     // Times become relative to the trimmed clip. Input 0 is the video, 1 the overlay, then the sounds.
     const chains = [], ids = [];
     for (const a of audio) {
@@ -418,6 +421,7 @@ async function api(request, env, url) {
       `${p.blank ? '-' : source(p)} ${Number(p.in).toFixed(3)} ${(p.out - p.in).toFixed(3)} ${p.fill ? 1 : 0}\n`).join(''));
     // Videos on their own tracks, lowest first: box size and centre in pixels. Their sound is mixed in here,
     // so the "original sound" setting is applied to the main video at the same step.
+    if (fx.length) await put(`projects/${id}/fx.json`, JSON.stringify(fx));
     if (over.length) {
       const even = (v) => 2 * Math.round(v / 2);
       await put(`projects/${id}/over.txt`, over.map((p) => `${source(p)} ${Number(p.in).toFixed(3)} ${(p.out - p.in).toFixed(3)} ${Number(p.from).toFixed(3)} ` +
