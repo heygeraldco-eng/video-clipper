@@ -381,7 +381,7 @@ async function api(request, env, url) {
         (p.own ? /^\d+$/.test(p.own) : /^\d{8}-\d{6}-\d+$/.test(p.job) && /^clip_\d+$/.test(p.clip)))) {
       return fail(400, 'Bad video on a second track');
     }
-    if (!Array.isArray(fx) || fx.length > 20000 || (fx.length && !parts.length) || !fx.every((r) => Array.isArray(r) && r.length === 17 && r.every((v) => Number.isFinite(v) && Math.abs(v) <= 100000))) {
+    if (!Array.isArray(fx) || fx.length > 20000 || (fx.length && !parts.length) || !fx.every((r) => Array.isArray(r) && r.length === 18 && r.every((v) => Number.isFinite(v) && Math.abs(v) <= 100000))) {
       return fail(400, 'Bad effects');
     }
     const source = (p) => (p.own ? `own/${p.own}.mp4` : `jobs/${p.job}/${p.clip}/master.mp4`);
@@ -407,7 +407,7 @@ async function api(request, env, url) {
       : '[1:v]format=rgba,split[o1][o2];[o1]crop=1080:1920:0:0[top];[o2]crop=1080:1920:0:1920,alphaextract,format=gbrp[mask];' +
         `[0:v]scale=1080:1920,format=gbrp,split[b1][b2];[b2]${lift}[inv];[b1][inv][mask]maskedmerge[mix];` +
         '[mix][top]overlay=0:0:eof_action=repeat,format=yuv420p[v]';
-    const tall = shape === '3:4' ? 1440 : 1920;
+    const tall = { '3:4': 1440, '4:5': 1350, '1:1': 1080 }[shape] || 1920;
     filter = filter.replaceAll('1920', String(tall));
     const mix = ids.length > 0 || orig !== 1 || sync !== 0;
     // sync > 0 delays the speech (use when the mouth lags the voice); sync < 0 brings it forward.
