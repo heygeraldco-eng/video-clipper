@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown, ChevronRight, Plus } from 'lucide-react'
-import { api, upload, ownWords } from './api'
+import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react'
+import { api, upload, ownWords, deleteOwn } from './api'
 
 const duration = (file) => new Promise((resolve, reject) => {
   const url = URL.createObjectURL(file), v = document.createElement('video')
@@ -43,6 +43,11 @@ export default function Clips({ onAdd }) {
       loadOwn()
     } catch (err) { setStatus(`Not added: ${err.message}`) }
   }
+  const removeOwn = async (id) => {
+    try {
+      if (await deleteOwn(id)) setOwn((list) => list.filter((x) => x !== id))
+    } catch (err) { setStatus(`Not deleted: ${err.message}`) }
+  }
   const addOwn = async (id) => {
     setStatus('Adding')
     const v = document.createElement('video')
@@ -58,7 +63,12 @@ export default function Clips({ onAdd }) {
         <input type="file" accept="video/mp4,video/quicktime,video/webm" className="hidden" onChange={addFile} />
       </label>
       {status && <p className="text-xs text-muted">{status}</p>}
-      {own.map((id) => <button key={id} type="button" className={row} onClick={() => addOwn(id)}><Plus size={14} />Upload of {new Date(Number(id)).toLocaleString()}</button>)}
+      {own.map((id) => (
+        <div key={id} className="flex gap-1">
+          <button type="button" className={row} onClick={() => addOwn(id)}><Plus size={14} />Upload of {new Date(Number(id)).toLocaleString()}</button>
+          <button type="button" aria-label={`Delete upload of ${new Date(Number(id)).toLocaleString()}`} title="Delete" onClick={() => removeOwn(id)} className="shrink-0 rounded-md bg-[#1f2125] px-2 text-ink2 hover:bg-white/10 hover:text-danger"><Trash2 size={14} /></button>
+        </div>
+      ))}
       <p className="pt-1 text-xs font-semibold text-ink">From your jobs</p>
       {!jobs && <p className="text-xs text-muted">Loading</p>}
       {jobs?.length === 0 && <p className="text-xs text-muted">No finished jobs yet.</p>}

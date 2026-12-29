@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Clapperboard, Copy, Download, FileText, Film, Home, Image as ImageIcon, Link2, Loader2, Pencil, Play, Plus, Scissors, Trash2, Upload, X } from 'lucide-react'
-import { api, upload, ownWords, LoggedOut } from './api'
+import { api, upload, ownWords, deleteOwn, LoggedOut } from './api'
 import Library from './Library'
 import Editor, { defaultsFor, renderStart, renderWait } from './Editor'
 
@@ -330,6 +330,11 @@ function OwnVideos({ onError }) {
   const [items, setItems] = useState(null)
   const [busy, setBusy] = useState('')
   useEffect(() => { api('/own').then((d) => setItems(d.items), onError) }, [onError])
+  const remove = async (id) => {
+    try {
+      if (await deleteOwn(id)) setItems((list) => list.filter((x) => x !== id))
+    } catch (err) { onError(err) }
+  }
   const add = async (file) => {
     if (!file) return
     try {
@@ -350,10 +355,15 @@ function OwnVideos({ onError }) {
         </label>
         <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2">
           {items?.map((id) => (
-            <a key={id} href={`#editor/${id}`} className={`${CARD} overflow-hidden`}>
-              <video src={`/api/own/${id}#t=1`} preload="metadata" muted playsInline className="aspect-video w-full bg-black object-contain" />
-              <span className="block p-2 text-xs text-muted">{when(Number(id))}</span>
-            </a>
+            <div key={id} className={`${CARD} overflow-hidden`}>
+              <a href={`#editor/${id}`}>
+                <video src={`/api/own/${id}#t=1`} preload="metadata" muted playsInline className="aspect-video w-full bg-black object-contain" />
+              </a>
+              <div className="flex items-center justify-between gap-1 p-2 text-xs text-muted">
+                <span>{when(Number(id))}</span>
+                <button type="button" aria-label={`Delete upload of ${when(Number(id))}`} title="Delete" onClick={() => remove(id)} className="shrink-0 rounded-md p-1 hover:bg-white/10 hover:text-danger"><Trash2 size={14} /></button>
+              </div>
+            </div>
           ))}
         </div>
       </div>

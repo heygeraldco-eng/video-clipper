@@ -36,3 +36,10 @@ export async function ownWords(id, say) {
   }
   return words || []
 }
+
+// Deletes an uploaded video for good. Returns false if the person cancels.
+export async function deleteOwn(id) {
+  if (!window.confirm('Delete this video for good? Any edit that uses it will stop working.')) return false
+  while ((await api(`/own/${id}`, 'DELETE')).more);
+  return true
+}
