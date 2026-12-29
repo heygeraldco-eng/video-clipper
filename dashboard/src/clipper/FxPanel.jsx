@@ -9,6 +9,20 @@ const title = (t) => <p className="pt-2 text-xs font-semibold text-ink">{t}</p>
 // Where one picture changes to another: joins on the main track and where added videos start.
 const cutsOf = (s) => [...new Set([...offsets(s.parts).slice(1, -1), ...s.over.map((o) => o.from)].map((t) => Math.round(t * 100) / 100))].filter((t) => t > 0.1 && t < s.end - 0.1).sort((a, b) => a - b)
 
+// The whole edit in one tap: full screen, film colour, a slow push on every shot, a transition on every other cut.
+function cinematic(s) {
+  const parts = s.parts.map((p) => ({ ...p, fill: true }))
+  const all = (kind, extra) => ({ ...make(kind, 0, s.end), from: 0, to: s.end, ...extra })
+  const edges = [0, ...cutsOf(s), s.end]
+  const shots = edges.slice(0, -1).map((from, i) => ({ ...make('push', from, s.end), id: `push${i}-${Date.now()}`, from, to: edges[i + 1] }))
+  const kinds = ['whip', 'zoomThrough', 'flashWhite']
+  const joins = cutsOf(s).filter((_, i) => i % 2 === 0).map((c, i) => {
+    const kind = kinds[i % kinds.length]
+    return { ...make(kind, c, s.end), id: `join${i}-${Date.now()}`, k: 0.8 }
+  })
+  return { ...s, parts, fx: insert([], [all('crop'), all('grade', { tone: 'teal' }), all('vignette', { k: 0.6 }), ...shots, ...joins]) }
+}
+
 // New bars go on the first track where they do not cover another one.
 function insert(list, items) {
   const all = tracked(list)
@@ -39,6 +53,9 @@ export function FxAdd({ s, setS, now, onPick }) {
           </div>
         </div>
       ))}
+      {title('Templates')}
+      <button type="button" className={`${chip} w-full`} onClick={() => { if (!s.fx?.length || window.confirm('Replace the effects on this video?')) setS(cinematic) }}>Cinematic action</button>
+      <p className="text-xs text-muted">Cut and order your shots on the beat first, then tap. It replaces the current effects.</p>
       {title('Ready mixes')}
       <div className="grid gap-1">
         {COMBOS.map(([name, parts]) => (

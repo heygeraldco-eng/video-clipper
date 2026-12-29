@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, Clapperboard, Copy, Download, FileText, Film, Home, Image as ImageIcon, Link2, Loader2, Pencil, Play, Scissors, Trash2, Upload, X } from 'lucide-react'
+import { Check, Clapperboard, Copy, Download, FileText, Film, Home, Image as ImageIcon, Link2, Loader2, Pencil, Play, Plus, Scissors, Trash2, Upload, X } from 'lucide-react'
 import { api, upload, LoggedOut } from './api'
 import Library from './Library'
 import Editor, { defaultsFor, renderStart, renderWait } from './Editor'
@@ -316,6 +316,50 @@ function BatchExport({ jobId, clips }) {
   )
 }
 
+// The editor on its own videos. Each one is kept as a project with a made-up job id, so edits save like any clip's.
+const ownProject = (own, seconds) => ({ jobId: `19700101-000000-${own}`, clip: { id: 'clip_1', own, in: 0, out: seconds, master_duration: seconds, title: 'My video', shape: '9:16', words: [], hooks: [] } })
+const secondsOf = (own) => new Promise((resolve, reject) => {
+  const v = document.createElement('video')
+  v.preload = 'metadata'
+  v.onloadedmetadata = () => resolve(v.duration)
+  v.onerror = () => reject(new Error('This video cannot be played. Use an H.264 MP4.'))
+  v.src = `/api/own/${own}`
+})
+
+function OwnVideos({ onError }) {
+  const [items, setItems] = useState(null)
+  const [busy, setBusy] = useState('')
+  useEffect(() => { api('/own').then((d) => setItems(d.items), onError) }, [onError])
+  const add = async (file) => {
+    if (!file) return
+    try {
+      setBusy('Uploading 0%')
+      const target = await api('/own', 'POST')
+      await upload(target.url, file, (p) => setBusy(`Uploading ${p}%`))
+      window.location.hash = `editor/${target.id}`
+    } catch (err) { onError(err) } finally { setBusy('') }
+  }
+  return (
+    <section className={CARD}>
+      <Head icon={Scissors} title="Editor" />
+      <div className="space-y-3 p-4">
+        <label className={`${MAIN} cursor-pointer`}>
+          {busy ? <><Loader2 size={16} className="animate-spin" /> {busy}</> : <><Plus size={16} /> Upload an MP4</>}
+          <input type="file" accept="video/mp4" className="hidden" disabled={!!busy} onChange={(e) => add(e.target.files?.[0])} />
+        </label>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2">
+          {items?.map((id) => (
+            <a key={id} href={`#editor/${id}`} className={`${CARD} overflow-hidden`}>
+              <video src={`/api/own/${id}#t=1`} preload="metadata" muted playsInline className="aspect-video w-full bg-black object-contain" />
+              <span className="block p-2 text-xs text-muted">{when(Number(id))}</span>
+            </a>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+
 export default function App() {
   const [loggedIn, setLoggedIn] = useState(true)
   const [jobs, setJobs] = useState(null)
@@ -360,6 +404,8 @@ export default function App() {
   useEffect(() => {
     const [, job, id] = hash.match(/^#edit\/([\d-]+)\/(clip_\d+)$/) || []
     setEditing(null)
+    const [, own] = hash.match(/^#editor\/(\d+)$/) || []
+    if (own && loggedIn) secondsOf(own).then((s) => setEditing(ownProject(own, s)), report)
     if (!job || !loggedIn) return
     api(`/jobs/${job}`).then((d) => setEditing({ jobId: job, clip: d.clips.find((c) => c.id === id) })).catch(report)
   }, [hash, loggedIn, report])
@@ -367,7 +413,7 @@ export default function App() {
   const closePreview = useCallback(() => setPlaying(null), [])
 
   if (!loggedIn) return <Login onDone={() => setLoggedIn(true)} />
-  if (hash.startsWith('#edit/')) {
+  if (hash.startsWith('#edit/') || hash.startsWith('#editor/')) {
     if (editing?.clip) return <Editor key={editing.jobId + editing.clip.id} {...editing} />
     return <div className="p-6 space-y-3"><a className={BTN} href="#">back</a>{error ? <p className="text-danger text-sm">{error}</p> : <Loader2 className="animate-spin text-muted" />}</div>
   }
@@ -386,7 +432,7 @@ export default function App() {
   }
 
   const assets = hash === '#assets'
-  const NAV = [['#', 'Home', Home, !assets], ['#assets', 'Assets', ImageIcon, assets]]
+  const NAV = [['#', 'Home', Home, !assets && hash !== '#editor'], ['#editor', 'Editor', Scissors, hash === '#editor'], ['#assets', 'Assets', ImageIcon, assets]]
   const edit = (clip) => { setPlaying(null); window.location.hash = `edit/${open.id}/${clip.id}` }
 
   return (
@@ -400,7 +446,7 @@ export default function App() {
       <div className="space-y-2 p-2 pb-24 md:pb-2">
         {notice && <p className="rounded-lg bg-[#1f2125] px-3 py-2 text-sm text-ok">{notice}</p>}
         {error && <p className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
-        {assets ? (
+        {hash === '#editor' ? <OwnVideos onError={report} /> : assets ? (
           <><section className={CARD}><Head icon={ImageIcon} title="Assets" /><div className="p-4"><Library /></div></section><Storage onError={report} /></>
         ) : (
           <div className="grid items-start gap-2 lg:grid-cols-[340px_minmax(0,1fr)]">

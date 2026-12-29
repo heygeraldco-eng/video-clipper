@@ -605,7 +605,7 @@ export default function Editor({ jobId, clip }) {
   })
   const removePart = (id) => (s.over.some((o) => o.id === id) ? setS((p) => ({ ...p, over: p.over.filter((o) => o.id !== id) }))
     : changeParts((parts) => (parts.length > 1 ? parts.filter((p) => p.id !== id) : parts)))
-  const resetParts = () => changeParts([{ id: 'p0', src: 'main', job: jobId, clip: clip.id, in: clip.in, out: clip.out, dur: clip.master_duration, name: 'Clip' }])
+  const resetParts = () => changeParts([{ id: 'p0', src: 'main', job: jobId, clip: clip.id, own: clip.own, in: clip.in, out: clip.out, dur: clip.master_duration, name: 'Clip' }])
   const dragHook = (part, d, a, b) => setS((p) => {
     const x = a - p.start, y = b - p.start, len = p.end - p.start
     if (part === 'move') return { ...p, hookStart: clamp(x + d, 0, len - p.hookSecs) }

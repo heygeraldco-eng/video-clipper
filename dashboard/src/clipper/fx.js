@@ -4,6 +4,7 @@
 const TONES = {   // colour, strength of the wash, saturation, contrast, brightness, sepia
   red: { label: 'Red drama', tint: [170, 0, 10], a: 0.42, sat: 0.8, con: 1.15, bri: 0.92 },
   gold: { label: 'Warm gold', tint: [255, 170, 40], a: 0.14, sat: 1.1, sepia: 0.3 },
+  teal: { label: 'Cinema teal', tint: [0, 120, 135], a: 0.07, sat: 1.18, con: 1.2, bri: 0.97 },
   cold: { label: 'Cold blue', tint: [30, 110, 255], a: 0.14, sat: 1.05, con: 1.08 },
   bw: { label: 'Black & white', sat: 0, con: 1.15 },
   old: { label: 'Old film', sepia: 0.8, con: 0.95 },
@@ -22,6 +23,7 @@ export const KINDS = {
   zoomThrough: { group: 'Transitions', name: 'Zoom blur', dur: 0.4, lead: 0.5, fields: [strength, ...focus] },
   whip: { group: 'Transitions', name: 'Whip', dur: 0.35, lead: 0.5, fields: [strength] },
   dip: { group: 'Transitions', name: 'Dip to black', dur: 0.5, lead: 0.5, fields: [strength] },
+  crop: { group: 'Effects', name: 'Crop black bars', dur: 3, fields: [S('size', 'Zoom', 100, 170, 1, 135)] },
   punch: { group: 'Effects', name: 'Punch zoom', dur: 1.2, fields: [strength, ...focus] },
   push: { group: 'Effects', name: 'Slow push', dur: 3, fields: [strength, ...focus] },
   shake: { group: 'Effects', name: 'Shake', dur: 0.6, fields: [strength] },
@@ -71,6 +73,7 @@ export function look(list, t) {
     else if (f.kind === 'zoomThrough') { zoom(1 + 0.55 * bell(p) * k, f); blur(30 * bell(p) * k) }
     else if (f.kind === 'whip') { v.dx += (p < 0.5 ? -p : 1 - p) * 60 * k; zoom(1 + 0.6 * bell(p) * k, {}); blur(36 * bell(p) * k) }
     else if (f.kind === 'dip') tint([0, 0, 0], bell(p) * k)
+    else if (f.kind === 'crop') zoom(f.size / 100, { x: 50, y: 50 })
     else if (f.kind === 'punch') { const e = clamp(Math.min(t - f.from, f.to - t) / 0.12); zoom(1 + 0.22 * k * (1 - (1 - e) ** 3), f) }
     else if (f.kind === 'push') zoom(1 + 0.18 * k * p, f)
     else if (f.kind === 'shake') { const d = (1 - p * 0.6) * k; v.dx += Math.sin(t * 83) * 2.2 * d; v.dy += Math.cos(t * 97) * 1.6 * d; zoom(1 + 0.07 * k, {}) }
