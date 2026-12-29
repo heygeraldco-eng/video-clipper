@@ -235,6 +235,16 @@ async function api(request, env, url) {
     const id = String(Date.now());
     return json({ id, url: await presign(env, 'PUT', `own/${id}.mp4`, { expires: 6 * 3600 }) });
   }
+  // The words of an uploaded video, made by transcribe.yml.
+  const said = /^\/own\/(\d+)\/words$/.exec(path);
+  if (said) {
+    const key = `own/${said[1]}.json`;
+    if (method === 'POST') {
+      await github(env, '/actions/workflows/transcribe.yml/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main', inputs: { id: said[1] } }) });
+      return json({ ok: true });
+    }
+    return json({ words: (await list(env, key)).length ? (await readJson(env, key)).words : null });
+  }
   const own = /^\/own\/(\d+)$/.exec(path);
   if (own && method === 'GET') return proxyFile(request, env, `own/${own[1]}.mp4`, '');
   const af = /^\/audio-file\/(\d+)$/.exec(path);
