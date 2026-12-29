@@ -28,7 +28,7 @@ jobs:
           key: hf-faster-whisper-small-v1
       - name: Transcribe
         run: |
-          pip install -q faster-whisper
+          pip install -q faster-whisper==1.2.1 av==18.1.1   # pinned: PyAV 19 breaks faster-whisper
           aws s3 cp "s3://$BUCKET/own/$ID.mp4" in.mp4 --endpoint-url "$ENDPOINT"
           python - <<'PY'
           import json
