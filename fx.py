@@ -35,8 +35,10 @@ def cinema(img, k):
     x = np.arange(256) / 255
     lut = np.dstack([np.round(255 * (x + (np.interp(x, CURVE_AT, c) - x) * k)) for c in CURVES]).astype(np.uint8)
     img = cv2.LUT(img, lut)
-    soft = cv2.GaussianBlur(img, (0, 0), 2)   # sharpen: the crisp, detailed look
-    return cv2.addWeighted(img, 1 + 0.6 * k, soft, -0.6 * k, 0)
+    # local contrast first (the "HDR" depth), then fine detail
+    for sigma, amount in ((18, 0.35), (1.4, 1.3)):
+        img = cv2.addWeighted(img, 1 + amount * k, cv2.GaussianBlur(img, (0, 0), sigma), -amount * k, 0)
+    return img
 
 
 def apply(img, row, edges):
