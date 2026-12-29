@@ -13,7 +13,8 @@ import { drawText, textMarks, loadTextFonts } from './textfx'
 // One draw function makes both the preview and the exported overlay, so they match.
 const W = 1080
 let H = 1920   // follows the clip's shape
-const heightOf = (s) => (s?.shape === '3:4' ? 1440 : 1920)
+const SHAPES = { '9:16': 1920, '3:4': 1440, '4:5': 1350, '1:1': 1080 }
+const heightOf = (s) => SHAPES[s?.shape] || 1920
 const FONTS = ['Montserrat', 'Anton', 'Archivo Black', 'Bebas Neue', 'Poppins', 'Bangers', 'Inter', 'Jost']
 const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Bebas+Neue&family=Bangers&family=Jost:ital,wght@0,800;1,800&family=Inter:ital,wght@0,300;0,600;0,800;1,800;1,900&family=Poppins:wght@800&family=Montserrat:wght@800&display=swap'
 const font = (s, size) => `${s === 'Montserrat' || s === 'Poppins' || s === 'Inter' || s === 'Jost' ? 800 : 400} ${size}px "${s}"`
@@ -1181,7 +1182,7 @@ export default function Editor({ jobId, clip }) {
             <main className={`${card} flex min-w-0 grow flex-col`}>
               {heading('Player')}
               <div ref={stage} className="flex min-h-0 grow justify-center bg-[#0f1012] p-2">
-                <div className="relative overflow-hidden bg-black" style={{ height: '100%', aspectRatio: s.shape === '3:4' ? '3 / 4' : '9 / 16', maxWidth: '100%' }}>
+                <div className="relative overflow-hidden bg-black" style={{ height: '100%', aspectRatio: (s.shape || '9:16').replace(':', ' / '), maxWidth: '100%' }}>
                   <div ref={fxBox} className="absolute inset-0">
                   {[...new Set(s.parts.map(urlOf))].map((url) => (
                     <video key={url} ref={(el) => player.attach(url, el)} src={url} playsInline preload="auto" muted={muted} className="absolute inset-0 h-full w-full opacity-0"
@@ -1205,7 +1206,7 @@ export default function Editor({ jobId, clip }) {
                 {icon('Go to end', SkipForward, () => seek(s.end - 0.05))}
                 <span className="ml-auto flex items-center">
                   {icon(muted ? 'Unmute preview' : 'Mute preview', muted ? VolumeX : Volume2, () => setMuted(!muted))}
-                  <span className="hidden rounded-lg bg-[#1f2125] px-2 py-1 text-xs text-ink2 sm:inline">{s.shape === '3:4' ? '3:4' : '9:16'}</span>
+                  <select aria-label="Video shape" title="Video shape" value={s.shape || '9:16'} onChange={(e) => setS((p) => ({ ...p, shape: e.target.value }))} className="rounded-lg bg-[#1f2125] px-2 py-1 text-xs text-ink2">{Object.keys(SHAPES).map((v) => <option key={v}>{v}</option>)}</select>
                   {icon('Full screen', Maximize, () => stage.current.requestFullscreen?.())}
                 </span>
               </div>

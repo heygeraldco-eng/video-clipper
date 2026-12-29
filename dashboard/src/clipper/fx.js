@@ -4,7 +4,7 @@
 const TONES = {   // colour, strength of the wash, saturation, contrast, brightness, sepia
   red: { label: 'Red drama', tint: [170, 0, 10], a: 0.42, sat: 0.8, con: 1.15, bri: 0.92 },
   gold: { label: 'Warm gold', tint: [255, 170, 40], a: 0.14, sat: 1.1, sepia: 0.3 },
-  teal: { label: 'Cinema teal', tint: [0, 120, 135], a: 0.07, sat: 1.18, con: 1.2, bri: 0.97 },
+  cine: { label: 'Deep cinema', sat: 0.72, cine: 1 },
   cold: { label: 'Cold blue', tint: [30, 110, 255], a: 0.14, sat: 1.05, con: 1.08 },
   bw: { label: 'Black & white', sat: 0, con: 1.15 },
   old: { label: 'Old film', sepia: 0.8, con: 0.95 },
@@ -56,7 +56,7 @@ export const COMBOS = [
 const clamp = (v) => Math.min(1, Math.max(0, v))
 const bell = (p) => Math.sin(Math.PI * clamp(p))
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16))
-export const NEUTRAL = { z: 1, ox: 50, oy: 50, dx: 0, dy: 0, blur: 0, bri: 1, con: 1, sat: 1, sep: 0, r: 0, g: 0, b: 0, a: 0, vig: 0, frame: 0 }
+export const NEUTRAL = { z: 1, ox: 50, oy: 50, dx: 0, dy: 0, blur: 0, bri: 1, con: 1, sat: 1, sep: 0, r: 0, g: 0, b: 0, a: 0, vig: 0, frame: 0, cine: 0 }
 
 // How the picture should look at time t. dx, dy, ox, oy are percentages; blur is in pixels of a 1080 wide video.
 export function look(list, t) {
@@ -79,7 +79,7 @@ export function look(list, t) {
     else if (f.kind === 'shake') { const d = (1 - p * 0.6) * k; v.dx += Math.sin(t * 83) * 2.2 * d; v.dy += Math.cos(t * 97) * 1.6 * d; zoom(1 + 0.07 * k, {}) }
     else if (f.kind === 'grade') {
       const c = TONES[f.tone] || TONES.red, e = clamp(Math.min(t - f.from, f.to - t) / 0.15) * k, mix = (x) => 1 + ((x ?? 1) - 1) * e
-      v.sat *= Math.max(0, mix(c.sat)); v.con *= mix(c.con); v.bri *= mix(c.bri); v.sep = Math.max(v.sep, clamp((c.sepia || 0) * e))
+      v.sat *= Math.max(0, mix(c.sat)); v.con *= mix(c.con); v.bri *= mix(c.bri); v.sep = Math.max(v.sep, clamp((c.sepia || 0) * e)); v.cine = Math.max(v.cine, clamp((c.cine || 0) * e))
       if (c.tint) tint(c.tint, c.a * e)
     } else if (f.kind === 'blur') blur(24 * k * clamp(Math.min(t - f.from, f.to - t) / 0.2))
     else if (f.kind === 'vignette') v.vig = Math.max(v.vig, clamp(0.65 * k * Math.min(1, (t - f.from) / 0.2, (f.to - t) / 0.2)))
@@ -96,10 +96,30 @@ export function rows(list, end) {
   for (let n = 0; n / 30 < end; n += 1) {
     const v = look(effects, n / 30 + 0.001)
     if (Object.keys(NEUTRAL).some((k) => k !== 'ox' && k !== 'oy' && v[k] !== NEUTRAL[k])) {
-      out.push([n, v.z, v.ox, v.oy, v.dx, v.dy, v.blur, v.bri, v.con, v.sat, v.sep, v.r, v.g, v.b, v.a, v.vig, v.frame].map((x) => Math.round(x * 1000) / 1000))
+      out.push([n, v.z, v.ox, v.oy, v.dx, v.dy, v.blur, v.bri, v.con, v.sat, v.sep, v.r, v.g, v.b, v.a, v.vig, v.frame, v.cine].map((x) => Math.round(x * 1000) / 1000))
     }
   }
   return out
+}
+
+// Deep cinema colour, measured from the reference: crushed blacks, olive-warm middle, gold highlights.
+// Output for inputs 0, 0.1, 0.25, 0.5, 0.75, 1. fx.py holds the same numbers.
+const CURVE_AT = [0, 0.1, 0.25, 0.5, 0.75, 1]
+const CURVES = { R: [0, 0.045, 0.18, 0.53, 0.82, 1], G: [0, 0.045, 0.175, 0.5, 0.8, 0.97], B: [0, 0.025, 0.12, 0.39, 0.7, 0.9] }
+const lerp = (x, ys) => { const i = Math.max(1, CURVE_AT.findIndex((a) => a >= x)); return ys[i - 1] + ((ys[i] - ys[i - 1]) * (x - CURVE_AT[i - 1])) / (CURVE_AT[i] - CURVE_AT[i - 1]) }
+function cineFilter(k) {
+  let svg = document.getElementById('cine-svg')
+  if (!svg) {
+    svg = document.body.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'svg'))
+    svg.id = 'cine-svg'; svg.style.cssText = 'position:absolute;width:0;height:0'
+    svg.innerHTML = '<filter id="cine" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncR type="table"/><feFuncG type="table"/><feFuncB type="table"/></feComponentTransfer></filter>'
+  }
+  for (const c of 'RGB') {
+    const table = Array.from({ length: 21 }, (_, i) => (i / 20 + (lerp(i / 20, CURVES[c]) - i / 20) * k).toFixed(4)).join(' ')
+    const el = svg.querySelector(`feFunc${c}`)
+    if (el.getAttribute('tableValues') !== table) el.setAttribute('tableValues', table)
+  }
+  return 'url(#cine)'
 }
 
 // The preview: moves and filters the video box, and paints wash, edges and blurred frame on its own canvas.
@@ -108,7 +128,7 @@ export function paint(box, canvas, v, source) {
   box.style.transformOrigin = `${v.ox}% ${v.oy}%`
   box.style.transform = v.z !== 1 || v.dx || v.dy ? `translate(${v.dx}%, ${v.dy}%) scale(${v.z})` : ''
   const px = (v.blur * box.clientWidth) / 1080
-  const filter = [v.bri !== 1 && `brightness(${v.bri})`, v.con !== 1 && `contrast(${v.con})`, v.sat !== 1 && `saturate(${v.sat})`, v.sep && `sepia(${v.sep})`, px && `blur(${px}px)`].filter(Boolean).join(' ')
+  const filter = [v.bri !== 1 && `brightness(${v.bri})`, v.con !== 1 && `contrast(${v.con})`, v.sat !== 1 && `saturate(${v.sat})`, v.sep && `sepia(${v.sep})`, v.cine && cineFilter(v.cine), px && `blur(${px}px)`].filter(Boolean).join(' ')
   box.style.filter = filter
   const c = canvas.getContext('2d'), W = canvas.width, H = canvas.height
   c.clearRect(0, 0, W, H)
