@@ -20,7 +20,7 @@ function cinematic(s) {
     const kind = kinds[i % kinds.length]
     return { ...make(kind, c, s.end), id: `join${i}-${Date.now()}`, k: 0.8 }
   })
-  return { ...s, parts, fx: insert([], [all('crop'), all('grade', { tone: 'cine' }), all('vignette', { k: 0.6 }), ...shots, ...joins]) }
+  return { ...s, parts, fx: insert([], [all('crop'), all('grade', { tone: 'cine' }), all('vignette', { k: 0.35 }), ...shots, ...joins]) }
 }
 
 // New bars go on the first track where they do not cover another one.

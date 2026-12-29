@@ -339,7 +339,7 @@ const layerCaps = (s, words, layer) => {
   const shown = [...s.parts.map((p, i) => [p, at[i]]), ...(s.over || []).filter((o) => o.captions).map((o) => [{ ...o, out: o.in + endOf(o, s.end) - o.from }, o.from])]
   const covers = (s.over || []).filter((o) => o.captions && o.size >= 90 && words.some((w) => w.src === o.src))
   const covered = (g, track) => { const mid = (g[0].start + g[g.length - 1].end) / 2; return covers.some((o) => o.track > track && mid >= o.from && mid < o.from + o.out - o.in) }
-  return shown.flatMap(([p, start]) => groups(words.map((w, n) => ({ ...w, n }))
+  return shown.flatMap(([p, start]) => groups(words.map((w, n) => ({ ...w, n, start: w.start / (p.speed || 1), end: w.end / (p.speed || 1) }))
     .filter((w) => (w.src || 'main') === p.src && (w.layer || 0) === layer && w.word.trim() && (w.start + w.end) / 2 >= p.in && (w.start + w.end) / 2 < p.out)
     .sort((a, b) => a.start - b.start)
     .map((w) => ({ ...w, word: w.word.trim(), max: p.dur, start: start + Math.max(0, w.start - p.in), end: start + Math.min(w.end, p.out) - p.in }))).sort((a, b) => a[0].start - b[0].start).filter((g) => !covered(g, p.track || 0)))
@@ -378,7 +378,7 @@ export async function renderStart(jobId, clip, edit, words, say) {
   if (marks.length > 901) marks = tidy(base)
   const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
   const job = await api('/exports', 'POST', { fx: rows(s.fx, s.end), shape: s.shape, job: jobId, clip: clip.id, start: 0, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert,
-    parts: filled(s.parts, s.end).map((p) => ({ blank: p.blank, job: p.job, clip: p.clip, own: p.own, in: p.in, out: p.out, fill: !!p.fill })),
+    parts: filled(s.parts, s.end).map((p) => ({ blank: p.blank, job: p.job, clip: p.clip, own: p.own, in: p.in, out: p.out, fill: !!p.fill, z: p.z, px: p.px, py: p.py, speed: p.speed })),
     over: [...s.over].sort((a, b) => a.track - b.track).filter((o) => endOf(o, s.end) - o.from > 0.1)
       .map((o) => ({ job: o.job, clip: o.clip, own: o.own, in: o.in, out: o.in + endOf(o, s.end) - o.from, from: o.from, x: o.x, y: o.y, size: o.size, vol: o.vol, fill: !!o.fill })) })
   // Upload 8 at a time. Each lane has its own canvas so frames cannot mix.
@@ -516,7 +516,7 @@ export default function Editor({ jobId, clip }) {
     const parts = base.parts.filter((o) => o.id !== p.id)
     if (parts[i]) parts[i] = { ...parts[i], gap: (parts[i].gap || 0) + (p.gap || 0) + p.out - p.in }
     const at = tidy(Math.max(0, from))
-    return { ...base, parts, over: [...base.over, { x: 50, y: 50, size: 100, vol: 1, captions: true, ...p, gap: 0, from: at, track: track || freeTrack(next.over, at, at + p.out - p.in) }] }
+    return { ...base, parts, over: [...base.over, { x: 50, y: 50, size: 100, vol: 1, captions: true, ...p, in: p.in * (p.speed || 1), out: p.out * (p.speed || 1), dur: p.dur * (p.speed || 1), speed: 1, gap: 0, from: at, track: track || freeTrack(next.over, at, at + p.out - p.in) }] }
   }
   // Own track -> main track, at the nearest join.
   const lowered = (base, o, from) => {
@@ -978,7 +978,19 @@ export default function Editor({ jobId, clip }) {
               <button type="button" className={chip} onClick={() => setPartId(duplicatePart(part))}>Duplicate</button>
               <button type="button" className={chip} disabled={s.parts.length < 2} onClick={() => moveVideo(part.id, 1)}>To own track</button>
               <button type="button" className={`${chip} !text-danger`} disabled={s.parts.length < 2} onClick={() => removePart(part.id)}><Trash2 size={13} />Delete</button>
+              <button type="button" className={chip} onClick={() => changeParts((parts) => parts.map((o) => (o.id === part.id ? { ...o, z: 1, px: 50, py: 50 } : o)))}>Reset framing</button>
             </div>
+            {[['Zoom', 'z', 0.5, 3, 0.05, 1], ['Move left / right', 'px', 0, 100, 1, 50], ['Move up / down', 'py', 0, 100, 1, 50], ['Speed', 'speed', 0.25, 3, 0.05, 1]].map(([name, key, min, max, step, start]) => (
+              <label key={key} className="block text-xs text-ink2">{name}<span className="float-right text-muted">{part[key] ?? start}</span>
+                <input type="range" className="w-full accent-brass" min={min} max={max} step={step} value={part[key] ?? start}
+                  onChange={(e) => { const v = Number(e.target.value); changeParts((parts) => parts.map((o) => {
+                    if (o.id !== part.id) return o
+                    if (key !== 'speed') return { ...o, [key]: v }
+                    const k = (o.speed || 1) / v   // same footage, new length
+                    return { ...o, speed: v, in: o.in * k, out: o.out * k, dur: o.dur * k }
+                  })) }} />
+              </label>
+            ))}
           </div>
         )}
         {layer && (

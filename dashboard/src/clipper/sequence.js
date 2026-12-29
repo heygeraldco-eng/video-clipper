@@ -142,7 +142,8 @@ export class SeqPlayer {
     const p = this.parts[this.i], n = this.parts[this.i + 1]
     if (!n || n.blank || (p && !p.blank && urlOf(p) === urlOf(n))) return
     const el = this.els.get(urlOf(n))
-    if (el && el.paused && !el.seeking && Math.abs(el.currentTime - n.in) > 0.1) el.currentTime = n.in
+    const q = n.in * (n.speed || 1)
+    if (el && el.paused && !el.seeking && Math.abs(el.currentTime - q) > 0.1) el.currentTime = q
   }
   get el() { const p = this.parts[this.i]; return p && !p.blank ? this.els.get(urlOf(p)) : undefined }
   get duration() { return this.parts.length ? lengthOf(this.parts) : 0 }
@@ -155,7 +156,10 @@ export class SeqPlayer {
   show() {
     const active = this.el
     this.els.forEach((el) => { el.style.opacity = el === active ? 1 : 0; if (el !== active && !el.paused) el.pause() })
-    if (active) active.style.objectFit = this.parts[this.i].fill ? 'cover' : 'contain'
+    if (!active) return
+    const { fill, z = 1, px = 50, py = 50, speed = 1 } = this.parts[this.i]
+    Object.assign(active.style, { objectFit: fill ? 'cover' : 'contain', objectPosition: `${px}% ${py}%`, transformOrigin: `${px}% ${py}%`, transform: `scale(${z})` })
+    active.playbackRate = speed
   }
   go(t) {
     if (!this.parts.length) return
@@ -164,7 +168,7 @@ export class SeqPlayer {
     this.show()
     this.stamp = performance.now()
     if (!el) return
-    const q = Math.min(p.in + t - offsets(this.parts)[this.i], p.out - 0.001)
+    const q = Math.min(p.in + t - offsets(this.parts)[this.i], p.out - 0.001) * (p.speed || 1)
     if (Math.abs(el.currentTime - q) > 0.01) el.currentTime = q
     if (this.playing) el.play().catch(() => {})
   }
@@ -202,15 +206,16 @@ export class SeqPlayer {
     }
     if (!p || !el) return
     if (!this.playing || el.seeking) return
-    if (el.currentTime >= p.out - 0.02 || el.ended) {
+    const at = el.currentTime / (p.speed || 1)
+    if (at >= p.out - 0.02 || el.ended) {
       const n = this.parts[this.i + 1]
       if (!n) { this.t = this.duration; this.pause(); return }
       this.t = offsets(this.parts)[this.i + 1]
       // Two halves of an unbroken split just keep playing.
-      if (!n.blank && urlOf(n) === urlOf(p) && Math.abs(n.in - p.out) < 0.05) { this.i += 1; this.show() } else this.go(this.t + 0.001)
+      if (!n.blank && urlOf(n) === urlOf(p) && (n.speed || 1) === (p.speed || 1) && Math.abs(n.in - p.out) < 0.05) { this.i += 1; this.show() } else this.go(this.t + 0.001)
       return
     }
-    this.t = offsets(this.parts)[this.i] + Math.max(0, el.currentTime - p.in)
+    this.t = offsets(this.parts)[this.i] + Math.max(0, at - p.in)
     if (el.paused) el.play().catch(() => {})
   }
 }

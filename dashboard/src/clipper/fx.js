@@ -4,7 +4,7 @@
 const TONES = {   // colour, strength of the wash, saturation, contrast, brightness, sepia
   red: { label: 'Red drama', tint: [170, 0, 10], a: 0.42, sat: 0.8, con: 1.15, bri: 0.92 },
   gold: { label: 'Warm gold', tint: [255, 170, 40], a: 0.14, sat: 1.1, sepia: 0.3 },
-  cine: { label: 'Deep cinema', sat: 0.72, cine: 1 },
+  cine: { label: 'Deep cinema', sat: 0.95, cine: 1 },
   cold: { label: 'Cold blue', tint: [30, 110, 255], a: 0.14, sat: 1.05, con: 1.08 },
   bw: { label: 'Black & white', sat: 0, con: 1.15 },
   old: { label: 'Old film', sepia: 0.8, con: 0.95 },
