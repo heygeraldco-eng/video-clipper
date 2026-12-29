@@ -247,6 +247,8 @@ async function api(request, env, url) {
   }
   const own = /^\/own\/(\d+)$/.exec(path);
   if (own && method === 'GET') return proxyFile(request, env, `own/${own[1]}.mp4`, '');
+  // One uploaded video and its words. The dot keeps the prefix to this upload only.
+  if (own && method === 'DELETE') return json({ more: !await wipe(env, `own/${own[1]}.`, { left: 35 }) });
   const af = /^\/audio-file\/(\d+)$/.exec(path);
   if (af && method === 'PUT') {
     const r = await fetch(await presign(env, 'PUT', `assets/audio/${af[1]}`), { method: 'PUT', body: await request.arrayBuffer() });
