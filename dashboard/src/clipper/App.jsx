@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Clapperboard, Copy, Download, FileText, Film, Home, Image as ImageIcon, Link2, Loader2, Pencil, Play, Plus, Scissors, Trash2, Upload, X } from 'lucide-react'
-import { api, upload, LoggedOut } from './api'
+import { api, upload, ownWords, LoggedOut } from './api'
 import Library from './Library'
 import Editor, { defaultsFor, renderStart, renderWait } from './Editor'
 
@@ -317,7 +317,7 @@ function BatchExport({ jobId, clips }) {
 }
 
 // The editor on its own videos. Each one is kept as a project with a made-up job id, so edits save like any clip's.
-const ownProject = (own, seconds) => ({ jobId: `19700101-000000-${own}`, clip: { id: 'clip_1', own, in: 0, out: seconds, master_duration: seconds, title: 'My video', shape: '9:16', words: [], hooks: [] } })
+const ownProject = (own, seconds, words) => ({ jobId: `19700101-000000-${own}`, clip: { id: 'clip_1', own, in: 0, out: seconds, master_duration: seconds, title: 'My video', shape: '9:16', words, hooks: [] } })
 const secondsOf = (own) => new Promise((resolve, reject) => {
   const v = document.createElement('video')
   v.preload = 'metadata'
@@ -336,6 +336,7 @@ function OwnVideos({ onError }) {
       setBusy('Uploading 0%')
       const target = await api('/own', 'POST')
       await upload(target.url, file, (p) => setBusy(`Uploading ${p}%`))
+      await ownWords(target.id, setBusy).catch(onError)
       window.location.hash = `editor/${target.id}`
     } catch (err) { onError(err) } finally { setBusy('') }
   }
@@ -405,7 +406,7 @@ export default function App() {
     const [, job, id] = hash.match(/^#edit\/([\d-]+)\/(clip_\d+)$/) || []
     setEditing(null)
     const [, own] = hash.match(/^#editor\/(\d+)$/) || []
-    if (own && loggedIn) secondsOf(own).then((s) => setEditing(ownProject(own, s)), report)
+    if (own && loggedIn) Promise.all([secondsOf(own), ownWords(own, () => {}).catch(() => [])]).then(([s, words]) => setEditing(ownProject(own, s, words)), report)
     if (!job || !loggedIn) return
     api(`/jobs/${job}`).then((d) => setEditing({ jobId: job, clip: d.clips.find((c) => c.id === id) })).catch(report)
   }, [hash, loggedIn, report])
@@ -415,7 +416,7 @@ export default function App() {
   if (!loggedIn) return <Login onDone={() => setLoggedIn(true)} />
   if (hash.startsWith('#edit/') || hash.startsWith('#editor/')) {
     if (editing?.clip) return <Editor key={editing.jobId + editing.clip.id} {...editing} />
-    return <div className="p-6 space-y-3"><a className={BTN} href="#">back</a>{error ? <p className="text-danger text-sm">{error}</p> : <Loader2 className="animate-spin text-muted" />}</div>
+    return <div className="p-6 space-y-3"><a className={BTN} href="#">back</a>{hash.startsWith('#editor/') && <p className="text-sm text-muted">Getting the video and its transcript ready. A new transcript takes a few minutes.</p>}{error ? <p className="text-danger text-sm">{error}</p> : <Loader2 className="animate-spin text-muted" />}</div>
   }
 
   const show = async (job) => {

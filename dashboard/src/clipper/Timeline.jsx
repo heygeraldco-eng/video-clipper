@@ -194,7 +194,7 @@ export default function Timeline(p) {
         {btn('Duplicate (Ctrl+D)', Copy, duplicate, !obj && !line && !piece && !video2)}
         {btn('Move layer up', ArrowUp, () => shift(1), !obj && !line && !piece && !video2)}
         {btn('Move layer down', ArrowDown, () => shift(-1), !obj && !line && !video2)}
-        {btn('Delete (Del)', Trash2, remove, !obj && !line && kind !== 'hook' && !video2 && !(piece && s.parts.length > 1))}
+        {btn('Delete (Del)', Trash2, remove, !obj && !line && kind !== 'hook' && !video2 && !piece)}
         {btn('Snapping', Magnet, () => setSnap(!snap), false, snap)}
         {btn('Add a clip', Film, p.addClip)}
         {btn('Add text', Plus, p.addText)}

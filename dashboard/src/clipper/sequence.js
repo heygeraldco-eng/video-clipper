@@ -60,7 +60,7 @@ export function place(list) {
 
 // Edits saved before the video track existed have one trimmed clip and times in the file's seconds.
 export function normalise(s, jobId, clip) {
-  if (s.parts?.length) return { ...s, over: s.over || [], fx: s.fx || [], start: 0, end: totalOf(s.parts, s.over) }
+  if (s.parts) return { ...s, over: s.over || [], fx: s.fx || [], start: 0, end: totalOf(s.parts, s.over) }
   const parts = [{ id: 'p0', src: 'main', job: jobId, clip: clip.id, own: clip.own, in: s.start, out: s.end, dur: clip.master_duration, name: 'Clip' }]
   const end = lengthOf(parts)
   const move = (o, sound) => ({ ...o, from: Math.max(0, o.from - s.start), to: Math.min(end, o.to - s.start), ...(sound ? { offset: o.offset + Math.max(0, s.start - o.from) } : {}) })
@@ -72,6 +72,7 @@ export function normalise(s, jobId, clip) {
 export function withParts(s, parts) {
   const old = offsets(s.parts), next = offsets(parts), end = totalOf(parts, s.over)
   const moved = (t) => {
+    if (!s.parts.length) return t
     const i = partAt(s.parts, t), p = s.parts[i], q = p.in + t - old[i]
     if (t < old[i] || q > p.out) return t   // over empty space
     let j = parts.findIndex((n) => n.src === p.src && q >= n.in && q < n.out)
@@ -89,7 +90,9 @@ export function withParts(s, parts) {
 }
 
 export function splitPart(parts, t) {
-  const i = partAt(parts, t), p = parts[i], q = round(p.in + t - offsets(parts)[i])
+  const i = partAt(parts, t), p = parts[i]
+  if (!p) return null
+  const q = round(p.in + t - offsets(parts)[i])
   if (q - p.in < 0.2 || p.out - q < 0.2) return null
   return [...parts.slice(0, i), { ...p, out: q }, { ...p, id: uid(), in: q, gap: 0 }, ...parts.slice(i + 1)]
 }
@@ -162,7 +165,7 @@ export class SeqPlayer {
     active.playbackRate = speed
   }
   go(t) {
-    if (!this.parts.length) return
+    if (!this.parts.length) { this.t = 0; this.pause(); this.show(); return }
     this.t = t; this.i = partAt(this.parts, t)
     const p = this.parts[this.i], el = this.el
     this.show()
@@ -218,4 +221,17 @@ export class SeqPlayer {
     this.t = offsets(this.parts)[this.i] + Math.max(0, at - p.in)
     if (el.paused) el.play().catch(() => {})
   }
+}
+
+// A soft blur-zoom over every cut, so the shots run into each other. Cuts that already have a transition,
+// and splits of unbroken footage, are left alone.
+export function joins(s) {
+  if (s.smooth === false) return []
+  const at = offsets(s.parts)
+  return s.parts.slice(1).flatMap((p, i) => {
+    const a = s.parts[i], c = at[i + 1]
+    const unbroken = urlOf(a) === urlOf(p) && Math.abs(a.out - p.in) < 0.05 && (a.speed || 1) === (p.speed || 1)
+    const taken = (s.fx || []).some((f) => ['flashColor', 'flashWhite', 'zoomThrough', 'whip', 'dip'].includes(f.kind) && f.from < c + 0.1 && f.to > c - 0.1)
+    return unbroken || taken || p.gap ? [] : [{ id: `join${i}`, kind: 'zoomThrough', from: c - 0.14, to: c + 0.14, k: 0.35, x: 50, y: 50 }]
+  })
 }

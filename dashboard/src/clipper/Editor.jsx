@@ -6,7 +6,7 @@ import Timeline from './Timeline'
 import Clips from './Clips'
 import { FxAdd, FxEdit } from './FxPanel'
 import { look as lookAt, rows, paint, drawStickers, stickerMarks, isSticker, KINDS } from './fx'
-import { SeqPlayer, normalise, withParts, lengthOf, offsets, splitPart, partAt, filled, place, totalOf, urlOf, uid, tracked, toTrack, endOf, LAYERS } from './sequence'
+import { SeqPlayer, normalise, withParts, lengthOf, offsets, splitPart, partAt, filled, place, totalOf, urlOf, uid, tracked, toTrack, endOf, LAYERS, joins } from './sequence'
 import TextPanel, { TextStyles } from './TextPanel'
 import { drawText, textMarks, loadTextFonts } from './textfx'
 
@@ -353,6 +353,7 @@ const captionsOf = (s, words) => TRACKS.flatMap((l) => layerCaps(s, words, l))
 export async function renderStart(jobId, clip, edit, words, say) {
   say('Preparing')
   const s = normalise(edit, jobId, clip)
+  if (!s.parts.length && !s.over.length) throw new Error('Add a video first.')
   H = heightOf(s)
   if (!document.getElementById('clip-fonts')) {
     document.head.append(Object.assign(document.createElement('link'), { id: 'clip-fonts', rel: 'stylesheet', href: FONT_CSS }))
@@ -377,7 +378,7 @@ export async function renderStart(jobId, clip, edit, words, say) {
   let marks = tidy([...base, ...moving])
   if (marks.length > 901) marks = tidy(base)
   const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
-  const job = await api('/exports', 'POST', { fx: rows(s.fx, s.end), shape: s.shape, job: jobId, clip: clip.id, start: 0, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert,
+  const job = await api('/exports', 'POST', { fx: rows([...s.fx, ...joins(s)], s.end), shape: s.shape, job: jobId, clip: clip.id, start: 0, end: s.end, durations, audio: s.audio, orig: s.orig, sync: s.sync || 0, invert,
     parts: filled(s.parts, s.end).map((p) => ({ blank: p.blank, job: p.job, clip: p.clip, own: p.own, in: p.in, out: p.out, fill: !!p.fill, z: p.z, px: p.px, py: p.py, speed: p.speed })),
     over: [...s.over].sort((a, b) => a.track - b.track).filter((o) => endOf(o, s.end) - o.from > 0.1)
       .map((o) => ({ job: o.job, clip: o.clip, own: o.own, in: o.in, out: o.in + endOf(o, s.end) - o.from, from: o.from, x: o.x, y: o.y, size: o.size, vol: o.vol, fill: !!o.fill })) })
@@ -482,7 +483,7 @@ export default function Editor({ jobId, clip }) {
   }
   useEffect(() => {
     call(path).then(({ edit }) => {
-      const next = { s: normalise({ ...defaultsFor(clip), ...edit?.s }, jobId, clip), words: edit?.words || words }
+      const next = { s: normalise({ ...defaultsFor(clip), ...edit?.s }, jobId, clip), words: edit?.words?.length ? edit.words : words }
       setS(next.s); setWords(next.words)
       hist.current = { list: [JSON.stringify(next)], i: 0 }
       loaded.current = true; setSaved('saved')
@@ -605,7 +606,7 @@ export default function Editor({ jobId, clip }) {
     return cut.filter((_, k) => k !== (side === 'before' ? i - 1 : i))
   })
   const removePart = (id) => (s.over.some((o) => o.id === id) ? setS((p) => ({ ...p, over: p.over.filter((o) => o.id !== id) }))
-    : changeParts((parts) => (parts.length > 1 ? parts.filter((p) => p.id !== id) : parts)))
+    : changeParts((parts) => parts.filter((p) => p.id !== id)))
   const resetParts = () => changeParts([{ id: 'p0', src: 'main', job: jobId, clip: clip.id, own: clip.own, in: clip.in, out: clip.out, dur: clip.master_duration, name: 'Clip' }])
   const dragHook = (part, d, a, b) => setS((p) => {
     const x = a - p.start, y = b - p.start, len = p.end - p.start
@@ -807,7 +808,7 @@ export default function Editor({ jobId, clip }) {
         syncAudio(v)
         if (timeRef.current) timeRef.current.textContent = `${fmt(Math.max(0, v.currentTime - s.start))} / ${fmt(s.end - s.start)}`
         playhead.current.style.left = `${(v.currentTime / (Number(playhead.current.dataset.view) || total)) * 100}%`
-        paint(fxBox.current, fxCanvas.current, lookAt(s.fx.filter((f) => !isSticker(f)), v.currentTime), v.el)
+        paint(fxBox.current, fxCanvas.current, lookAt([...s.fx.filter((f) => !isSticker(f)), ...joins(s)], v.currentTime), v.el)
         draw(canvas.current.getContext('2d'), v.currentTime, s, caps, imgs.current, v.el || Object.assign(document.createElement('canvas'), { width: 9, height: 16, videoWidth: 9, videoHeight: 16 }))
       }
       frame = requestAnimationFrame(loop)
@@ -973,11 +974,12 @@ export default function Editor({ jobId, clip }) {
         {part && (
           <div className="space-y-2 rounded-lg bg-[#1f2125]/60 p-3">
             <p className="truncate text-xs text-ink">{part.name}</p>
+            <label className="flex items-center gap-2 text-xs text-ink2"><input type="checkbox" className="accent-brass" checked={s.smooth !== false} onChange={(e) => setS((p) => ({ ...p, smooth: e.target.checked }))} />Smooth joins between all shots</label>
             <div className="flex flex-wrap gap-2">
               <button type="button" className={chip} onClick={() => changeParts((parts) => parts.map((o) => (o.id === part.id ? { ...o, fill: !o.fill } : o)))}>{part.fill ? 'Show the whole picture' : 'Fill the screen'}</button>
               <button type="button" className={chip} onClick={() => setPartId(duplicatePart(part))}>Duplicate</button>
               <button type="button" className={chip} disabled={s.parts.length < 2} onClick={() => moveVideo(part.id, 1)}>To own track</button>
-              <button type="button" className={`${chip} !text-danger`} disabled={s.parts.length < 2} onClick={() => removePart(part.id)}><Trash2 size={13} />Delete</button>
+              <button type="button" className={`${chip} !text-danger`} onClick={() => removePart(part.id)}><Trash2 size={13} />Delete</button>
               <button type="button" className={chip} onClick={() => changeParts((parts) => parts.map((o) => (o.id === part.id ? { ...o, z: 1, px: 50, py: 50 } : o)))}>Reset framing</button>
             </div>
             {[['Zoom', 'z', 0.5, 3, 0.05, 1], ['Move left / right', 'px', 0, 100, 1, 50], ['Move up / down', 'py', 0, 100, 1, 50], ['Speed', 'speed', 0.25, 3, 0.05, 1]].map(([name, key, min, max, step, start]) => (

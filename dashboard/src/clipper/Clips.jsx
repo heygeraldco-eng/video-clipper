@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown, ChevronRight, Plus } from 'lucide-react'
-import { api, upload } from './api'
+import { api, upload, ownWords } from './api'
 
 const duration = (file) => new Promise((resolve, reject) => {
   const url = URL.createObjectURL(file), v = document.createElement('video')
@@ -37,8 +37,9 @@ export default function Clips({ onAdd }) {
       const dur = await duration(file)
       const { id, url } = await api('/own', 'POST')
       await upload(url, file, (n) => setStatus(`Uploading ${n}%`))
+      const words = await ownWords(id, setStatus).catch(() => [])
       setStatus('')
-      onAdd({ own: id, in: 0, out: dur, dur, name: file.name.replace(/\.\w+$/, '') })
+      onAdd({ own: id, in: 0, out: dur, dur, name: file.name.replace(/\.\w+$/, ''), words })
       loadOwn()
     } catch (err) { setStatus(`Not added: ${err.message}`) }
   }
@@ -46,7 +47,7 @@ export default function Clips({ onAdd }) {
     setStatus('Adding')
     const v = document.createElement('video')
     v.preload = 'metadata'; v.src = `/api/own/${id}`
-    v.onloadedmetadata = () => { setStatus(''); onAdd({ own: id, in: 0, out: v.duration, dur: v.duration, name: 'My video' }) }
+    v.onloadedmetadata = async () => { const words = await ownWords(id, setStatus).catch(() => []); setStatus(''); onAdd({ own: id, in: 0, out: v.duration, dur: v.duration, name: 'My video', words }) }
     v.onerror = () => setStatus('That video did not load.')
   }
   const row = 'flex w-full items-center gap-2 rounded-md bg-[#1f2125] px-2 py-2 text-left text-sm text-ink2 hover:bg-white/10'
