@@ -22,6 +22,12 @@ jobs:
     steps:
       - run: aws configure set default.s3.addressing_style virtual
 
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+
+      - name: Install ffmpeg
+        run: which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+
       - uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface
