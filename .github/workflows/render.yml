@@ -13,20 +13,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      AWS_ACCESS_KEY_ID: ${{ secrets.B2_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.B2_APPLICATION_KEY }}
-      AWS_DEFAULT_REGION: eu-central-003
+      AWS_ACCESS_KEY_ID: ${{ secrets.TIGRIS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.TIGRIS_SECRET }}
+      AWS_DEFAULT_REGION: auto
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-      BUCKET: ${{ secrets.B2_BUCKET }}
+      BUCKET: ${{ secrets.TIGRIS_BUCKET }}
       ASSETS_BUCKET: ${{ secrets.ASSETS_BUCKET }}
       ASSETS_KEY_ID: ${{ secrets.ASSETS_KEY_ID }}
       ASSETS_SECRET: ${{ secrets.ASSETS_SECRET }}
-      ENDPOINT: ${{ secrets.B2_ENDPOINT }}
+      ENDPOINT: https://t3.storage.dev
       JOB: ${{ inputs.job }}
       CLIP: ${{ inputs.clip }}
       ID: ${{ inputs.export_id }}
     steps:
+      - run: aws configure set default.s3.addressing_style virtual
+
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }

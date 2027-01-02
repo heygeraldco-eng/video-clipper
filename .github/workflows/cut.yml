@@ -39,16 +39,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300   # long films: transcription and clips take a while
     env:
-      AWS_ACCESS_KEY_ID: ${{ secrets.B2_KEY_ID }}
-      AWS_SECRET_ACCESS_KEY: ${{ secrets.B2_APPLICATION_KEY }}
-      AWS_DEFAULT_REGION: eu-central-003
+      AWS_ACCESS_KEY_ID: ${{ secrets.TIGRIS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.TIGRIS_SECRET }}
+      AWS_DEFAULT_REGION: auto
       AWS_REQUEST_CHECKSUM_CALCULATION: when_required
       AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
-      BUCKET: ${{ secrets.B2_BUCKET }}
+      BUCKET: ${{ secrets.TIGRIS_BUCKET }}
       TIGRIS_BUCKET: ${{ secrets.TIGRIS_BUCKET }}
-      ENDPOINT: ${{ secrets.B2_ENDPOINT }}
+      ENDPOINT: https://t3.storage.dev
       TASK: ${{ inputs.task }}
     steps:
+      - run: aws configure set default.s3.addressing_style virtual
+
       - uses: actions/checkout@v4
 
       - name: Start the job record
@@ -179,8 +181,8 @@ jobs:
         run: |
           AWS_CONFIG_FILE="$RUNNER_TEMP/tigris.cfg" aws s3 rm "s3://$TIGRIS_BUCKET/${VIDEO_URL#tigris:}" --endpoint-url https://t3.storage.dev
 
-      - name: Remove the uploaded source from Backblaze
-        # Films are big and only 10 GB is free. A failed run keeps the file for a retry.
+      - name: Remove the uploaded source
+        # Films are big and only 5 GB is free. A failed run keeps the file for a retry.
         if: success() && env.TASK == 'clips' && startsWith(inputs.video_url, 'b2:sources/')
         continue-on-error: true
         env:
