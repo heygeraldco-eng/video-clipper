@@ -1,0 +1,118 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Stream clipper</title>
+<style>
+:root{color-scheme:dark;--bg:#191522;--panel:#241e31;--ink:#f1edf7;--mute:#a79dba;--clip:#ffb224}
+body{margin:0 auto;max-width:960px;padding:16px;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--panel);border:1px solid #473d5c;border-radius:6px;padding:6px 10px}
+button{cursor:pointer}[aria-selected=true]{background:var(--clip);color:#191522}
+textarea{width:100%;box-sizing:border-box;height:110px}video{width:100%;background:#000;aspect-ratio:16/9}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}.mute{color:var(--mute)}
+#scroll{overflow-x:auto}#line{position:relative;height:56px;background:var(--panel);min-width:100%}
+.mark{position:absolute;top:8px;bottom:8px;min-width:3px;background:var(--clip);opacity:.8}
+#head{position:absolute;top:0;bottom:0;width:2px;background:#fff}
+</style>
+<div class="row"><select id="videos" aria-label="Video"></select><button id="refresh">Refresh</button><span id="status" class="mute" role="status"></span></div>
+<div class="row" role="tablist"><button id="t1" aria-selected="true">Transcribe</button><button id="t2" aria-selected="false">Editor</button></div>
+<section id="p1">
+<div class="row"><input type="file" id="file" accept="video/mp4"><button id="up">Upload</button><progress id="bar" value="0" max="1"></progress></div>
+<div class="row"><button id="prep">Prepare video</button><span class="mute">Makes previews and transcripts, one hour at a time.</span></div>
+<div id="blocks"></div>
+</section>
+<section id="p2" hidden>
+<video id="v" controls preload="metadata"></video>
+<div class="row"><b id="clock">00:00:00</b><button id="in">Set start</button><button id="out">Set end</button><button id="add">New clip here</button><button id="full">Add whole video</button><label>Zoom <input type="range" id="zoom" min="1" max="60" value="1"></label></div>
+<div id="scroll"><div id="line"><div id="marks"></div><div id="head"></div></div></div>
+<p>Paste moments, one per line: <span class="mute">00:12:35 - 00:13:20 | title | why</span></p>
+<textarea id="paste"></textarea><div class="row"><button id="imp">Add moments</button></div>
+<div id="clips"></div>
+</section>
+<script>
+const $=id=>document.getElementById(id), H=3600;
+let pass=sessionStorage.k||prompt('App password'), keys=[], vid='', hours=[], dur=0, cur=-1, clips=[], sel=-1, stopAt=null, saver;
+sessionStorage.k=pass;
+const say=m=>$('status').textContent=m;
+async function api(op,data={}){const r=await fetch('/api',{method:'POST',headers:{'x-key':pass},body:JSON.stringify({op,...data})});const j=await r.json();if(!r.ok){if(r.status===401)sessionStorage.removeItem('k');say(j.error);throw Error(j.error)}return j}
+const url=async key=>(await api('url',{key})).url;
+const json=async key=>(await fetch(await url(key))).json();
+const fmt=s=>new Date(Math.max(0,s)*1000).toISOString().slice(11,19);
+const secs=t=>t.split(':').reduce((a,n)=>a*60+ +n,0);
+const el=(tag,text,fn)=>{const e=document.createElement(tag);e.textContent=text;if(fn)e.onclick=fn;return e};
+
+async function refresh(){
+  keys=(await api('list')).keys;
+  const ids=[...new Set(keys.map(k=>k.split('/')[1]))];
+  const names=await Promise.all(ids.map(i=>json(`videos/${i}/meta.json`).then(m=>m.name,()=>i)));
+  $('videos').replaceChildren(...ids.map((i,n)=>new Option(names[n],i)));
+  if(ids.includes(vid))$('videos').value=vid;
+  await load($('videos').value);
+}
+async function load(id){
+  clearTimeout(saver);vid=id;cur=-1;hours=[];clips=[];dur=0;sel=-1;$('v').removeAttribute('src');$('blocks').replaceChildren();
+  if(!id)return draw();
+  const done=keys.filter(k=>k.startsWith(`videos/${id}/transcript/`)).sort();
+  for(const k of done){const t=await json(k);hours[t.hour]=t;dur=Math.max(dur,t.hour*H+t.duration);
+    const text=t.lines.map(l=>`[${fmt(l[0])}] ${l[1]}`).join('\n');
+    const d=document.createElement('div');d.className='row';
+    d.append(`Hour ${t.hour+1} `,el('button','Copy transcript',()=>navigator.clipboard.writeText(`Find the best moments for short clips in this stream transcript. Reply only with lines like: HH:MM:SS - HH:MM:SS | title | why\n\n${text}`).then(()=>say('Copied'))));
+    $('blocks').append(d)}
+  if(keys.includes(`videos/${id}/project.json`))clips=await json(`videos/${id}/project.json`);
+  say(done.length?`${done.length} hour(s) ready`:'Not prepared yet');
+  if(hours.length)await seek(0);
+  draw();
+}
+async function seek(t,play){
+  const h=Math.floor(t/H),v=$('v');
+  if(!hours[h])return say('That hour is not ready yet');
+  if(h!==cur){cur=h;v.src=await url(`videos/${vid}/preview/${String(h).padStart(3,'0')}.mp4`);await new Promise(r=>v.onloadedmetadata=r)}
+  v.currentTime=t-h*H;if(play)v.play();
+}
+const now=()=>Math.max(cur,0)*H+$('v').currentTime;
+function save(){const key=`videos/${vid}/project.json`,data=clips;clearTimeout(saver);saver=setTimeout(()=>api('save',{key,data}).then(()=>say('Saved')),800)}
+function change(){draw();save()}
+function draw(){
+  $('marks').replaceChildren(...clips.map(c=>{const m=el('div','');m.className='mark';m.style.left=c.a/dur*100+'%';m.style.width=(c.b-c.a)/dur*100+'%';m.title=c.title;return m}));
+  $('clips').replaceChildren(...clips.map((c,i)=>{
+    const d=document.createElement('div');d.className='row';
+    const pick=el('button',`${fmt(c.a)} to ${fmt(c.b)}`,()=>{sel=i;stopAt=c.b;seek(c.a,true);draw()});pick.setAttribute('aria-selected',i===sel);
+    const nudge=(k,n)=>el('button',`${k==='a'?'Start':'End'} ${n>0?'+':'−'}1s`,()=>{c[k]=Math.min(dur,Math.max(0,c[k]+n));c.b=Math.max(c.b,c.a+1);change()});
+    d.append(pick,el('span',c.title+(c.why?`: ${c.why}`:'')),nudge('a',-1),nudge('a',1),nudge('b',-1),nudge('b',1),el('button','Delete',()=>{clips.splice(i,1);sel=-1;change()}));
+    return d}));
+}
+$('imp').onclick=()=>{let n=0;for(const line of $('paste').value.split('\n')){
+  const m=line.match(/(\d+:\d\d:\d\d)\s*[-–]\s*(\d+:\d\d:\d\d)\s*(?:\|([^|]*))?(?:\|(.*))?/);if(!m)continue;
+  const a=secs(m[1]),b=secs(m[2]);if(b>a){clips.push({a,b,title:(m[3]||'Moment').trim(),why:(m[4]||'').trim()});n++}}
+  change();say(`${n} moment(s) added`)};
+$('add').onclick=()=>{sel=clips.push({a:now(),b:Math.min(dur,now()+30),title:'My clip'})-1;change()};
+$('full').onclick=()=>{sel=clips.push({a:0,b:dur,title:'Whole video'})-1;change()};
+$('in').onclick=()=>{const c=clips[sel];if(c&&now()<c.b){c.a=now();change()}};
+$('out').onclick=()=>{const c=clips[sel];if(c&&now()>c.a){c.b=now();change()}};
+$('v').ontimeupdate=()=>{$('clock').textContent=fmt(now());$('head').style.left=dur?now()/dur*100+'%':0;if(stopAt&&now()>=stopAt){stopAt=null;$('v').pause()}};
+$('v').onended=()=>{if((cur+1)*H<dur)seek((cur+1)*H,true)};
+$('line').onclick=e=>{const r=$('line').getBoundingClientRect();stopAt=null;if(dur)seek((e.clientX-r.left)/r.width*dur)};
+$('zoom').oninput=e=>$('line').style.width=e.target.value*100+'%';
+
+$('up').onclick=async()=>{
+  const f=$('file').files[0];if(!f)return say('Choose an MP4 first');
+  const SIZE=32*1024*1024,total=Math.ceil(f.size/SIZE),mem=`up:${f.name}:${f.size}`;
+  $('up').disabled=true;
+  try{
+    let u=JSON.parse(localStorage.getItem(mem)||'null');
+    if(!u){u=await api('create',{name:f.name});localStorage.setItem(mem,JSON.stringify(u))}
+    const have=new Set((await api('parts',u)).parts);
+    let next=1,done=have.size;
+    const work=async()=>{while(next<=total){const n=next++;if(have.has(n))continue;
+      for(let wait=2;;wait=Math.min(wait*2,60)){try{
+        const {url}=await api('part',{...u,n});
+        const r=await fetch(url,{method:'PUT',body:f.slice((n-1)*SIZE,n*SIZE)});if(!r.ok)throw 0;break
+      }catch{say(`Connection problem, retrying in ${wait}s`);await new Promise(r=>setTimeout(r,wait*1000))}}
+      $('bar').value=++done/total;say(`Uploaded ${done} of ${total} parts`)}};
+    await Promise.all([work(),work()]);
+    await api('complete',u);localStorage.removeItem(mem);vid=u.id;await refresh();say('Upload finished. Now press Prepare video.');
+  }finally{$('up').disabled=false}
+};
+$('prep').onclick=async()=>{if(!vid)return;await api('prepare',{key:`videos/${vid}/source.mp4`});say('Started. Press Refresh later.')};
+$('videos').onchange=e=>load(e.target.value);
+$('refresh').onclick=refresh;
+for(const [t,p] of [['t1','p1'],['t2','p2']])$(t).onclick=()=>{for(const [a,b] of [['t1','p1'],['t2','p2']]){$(a).setAttribute('aria-selected',a===t);$(b).hidden=b!==p}};
+refresh();
+</script>
