@@ -8,6 +8,7 @@ import { FxAdd, FxEdit } from './FxPanel'
 import { look as lookAt, rows, paint, drawStickers, stickerMarks, isSticker, KINDS } from './fx'
 import { SeqPlayer, normalise, withParts, lengthOf, offsets, splitPart, partAt, filled, place, totalOf, urlOf, uid, tracked, toTrack, endOf, LAYERS, joins } from './sequence'
 import TextPanel, { TextStyles } from './TextPanel'
+import MomentsPanel from './Moments'
 import { drawText, textMarks, loadTextFonts } from './textfx'
 
 // One draw function makes both the preview and the exported overlay, so they match.
@@ -836,7 +837,7 @@ export default function Editor({ jobId, clip }) {
 
 
   // ---------- look and layout ----------
-  const [tool, setTool] = useState('clip')
+  const [tool, setTool] = useState(clip.own ? 'moments' : 'clip')
   const [sheet, setSheet] = useState(false)   // phone: tool panel replaces the timeline while open
   const [playing, setPlaying] = useState(false)
   player.onstate = setPlaying
@@ -845,7 +846,7 @@ export default function Editor({ jobId, clip }) {
   const field = 'w-full rounded-lg border border-[#2a2d32] bg-[#1f2125] px-2 py-1.5 text-sm text-ink outline-none focus:border-brass'
   const chip = 'inline-flex items-center justify-center gap-1.5 rounded-md bg-[#1f2125] px-3 py-1.5 text-xs text-ink2 hover:bg-white/10 disabled:opacity-40'
   const cap = (t) => <p className="pt-2 text-xs font-semibold text-ink">{t}</p>
-  const TOOLS = [['clip', 'Video', Scissors], ['media', 'Media', ImageIcon], ['audio', 'Audio', Music], ['text', 'Text', Type], ['subs', 'Captions', Subtitles], ['hook', 'Hook', Zap], ['fx', 'Effects', Wand2], ['looks', 'Looks', Sparkles]]
+  const TOOLS = [...(clip.own ? [['moments', 'Moments', Scissors]] : []), ['clip', 'Video', Scissors], ['media', 'Media', ImageIcon], ['audio', 'Audio', Music], ['text', 'Text', Type], ['subs', 'Captions', Subtitles], ['hook', 'Hook', Zap], ['fx', 'Effects', Wand2], ['looks', 'Looks', Sparkles]]
   const pick = (id) => { setTool(id); setSheet(true) }
   const select = (id, itemId) => () => { setTool(id); if (itemId) setPicked(itemId) }
   const togglePlay = () => {
@@ -905,8 +906,10 @@ export default function Editor({ jobId, clip }) {
     </div>
   )
 
+  const addWords = (found) => setWords((w) => [...w.filter((x) => (x.src || 'main') !== 'main'), ...found])
   const panel = (
     <div className="space-y-3">
+      {tool === 'moments' && <MomentsPanel own={clip.own} onWords={addWords} />}
       {tool === 'clip' && (<>
         <p className="text-xs text-muted">New videos go in at the playhead.</p>
         <div className="grid grid-cols-2 gap-1 rounded-lg bg-black/30 p-1">
@@ -1130,7 +1133,7 @@ export default function Editor({ jobId, clip }) {
   const remove = () => setS((p) => (selItem ? { ...p, items: p.items.filter((it) => it.id !== picked) }
     : selAudio ? { ...p, audio: p.audio.filter((a) => a.id !== picked) }
       : selHook ? { ...p, hook: '' } : p))
-  const TITLES = { clip: ['Video', 'Cut, reorder and add clips'], fx: ['Effects', 'Transitions, effects and stickers'], media: ['Media', 'Images on top of the video'], audio: ['Audio', 'Music and sound effects'], text: ['Text', 'Titles and labels'], subs: ['Captions', 'Edit the words and lines'], hook: ['Hook', 'The opening headline'], looks: ['Looks', 'Saved styles'] }
+  const TITLES = { moments: ['Moments', 'Transcribe, find and cut moments'], clip: ['Video', 'Cut, reorder and add clips'], fx: ['Effects', 'Transitions, effects and stickers'], media: ['Media', 'Images on top of the video'], audio: ['Audio', 'Music and sound effects'], text: ['Text', 'Titles and labels'], subs: ['Captions', 'Edit the words and lines'], hook: ['Hook', 'The opening headline'], looks: ['Looks', 'Saved styles'] }
   const card = 'min-h-0 overflow-hidden rounded-xl border border-[#222428] bg-[#17181b]'
   const icon = (label, Icon, onClick, disabled) => (
     <button type="button" aria-label={label} title={label} onClick={onClick} disabled={disabled}

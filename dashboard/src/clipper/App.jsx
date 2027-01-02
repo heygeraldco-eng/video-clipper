@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Copy, FileText, Loader2, Plus, Scissors, Trash2 } from 'lucide-react'
-import { api, upload, ownWords, deleteOwn, LoggedOut } from './api'
+import { Loader2, Scissors, Trash2 } from 'lucide-react'
+import { api, upload, deleteOwn, LoggedOut } from './api'
 import Editor from './Editor'
 
 const when = (iso) => new Date(iso).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
@@ -69,7 +69,6 @@ function Login({ onDone }) {
 }
 
 const hms = (t) => new Date(t * 1000).toISOString().slice(11, 19)
-const secs = (t) => t.split(':').reduce((n, x) => n * 60 + Number(x), 0)
 const read = (key) => { try { return JSON.parse(localStorage.getItem(key)) } catch { return null } }
 const write = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)) } catch { /* private window */ } }
 const secondsOf = (own) => new Promise((resolve, reject) => {
@@ -79,72 +78,6 @@ const secondsOf = (own) => new Promise((resolve, reject) => {
   v.onerror = () => reject(new Error('This video cannot be played. Use an H.264 MP4.'))
   v.src = `/api/own/${own}`
 })
-const PROMPT = 'These are timestamped lines from a stream. Pick the best moments for short clips. Reply only with lines like: HH:MM:SS - HH:MM:SS | title'
-
-// One block of transcript per hour, small enough to paste into an AI.
-function blocks(words) {
-  const lines = []
-  for (const w of words) {
-    const last = lines[lines.length - 1]
-    if (last && w.start - last.start < 8) last.text += ` ${w.word}`
-    else lines.push({ start: w.start, text: w.word })
-  }
-  const hours = []
-  for (const l of lines) (hours[Math.floor(l.start / 3600)] ||= []).push(`[${hms(l.start)}] ${l.text}`)
-  return hours
-}
-
-function Transcribe({ own, onError }) {
-  const [words, setWords] = useState(null)
-  const [status, setStatus] = useState('')
-  useEffect(() => { api(`/own/${own}/words`).then((d) => setWords(d.words || []), onError) }, [own, onError])
-  const start = async () => {
-    setStatus('Starting')
-    try {
-      const found = await ownWords(own, setStatus)
-      setWords(found)
-      setStatus(found.length ? '' : 'Still working. Come back later and open this tab again.')
-    } catch (err) { setStatus(''); onError(err) }
-  }
-  if (!words) return <Loader2 className="animate-spin text-muted" />
-  return (
-    <div className="space-y-2">
-      {!words.length && <button type="button" className={MAIN} disabled={status === 'Starting' || status.startsWith('Transcribing')} onClick={start}><FileText size={16} /> Transcribe this video</button>}
-      {status && <p className="text-sm text-muted">{status}</p>}
-      {blocks(words).map((lines, h) => lines && (
-        <button key={h} type="button" className={BTN} onClick={() => navigator.clipboard.writeText(`${PROMPT}\n\n${lines.join('\n')}`).then(() => setStatus(`Hour ${h + 1} copied`), onError)}><Copy size={13} /> Copy hour {h + 1} for AI</button>
-      ))}
-    </div>
-  )
-}
-
-function Moments({ own, onError }) {
-  const [list, setList] = useState(() => read(`moments:${own}`) || [])
-  const [text, setText] = useState('')
-  const keep = (next) => { setList(next); write(`moments:${own}`, next) }
-  const add = () => {
-    const found = [...text.matchAll(/(\d+:\d\d:\d\d)\s*[-–]\s*(\d+:\d\d:\d\d)[ \t]*(?:\|[ \t]*(.*))?/g)]
-      .map((m) => ({ a: secs(m[1]), b: secs(m[2]), title: (m[3] || 'Moment').trim() })).filter((m) => m.b > m.a)
-    if (!found.length) return onError(new Error('No moments found. Use lines like 00:12:35 - 00:13:20 | title'))
-    keep([...new Map([...list, ...found].map((m) => [m.a, m])).values()].sort((x, y) => x.a - y.a))
-    setText('')
-  }
-  return (
-    <div className="space-y-2">
-      <a className={MAIN} href={`#editor/${own}/0`}><Scissors size={16} /> Open whole video on the timeline</a>
-      <textarea className={FIELD} rows={5} value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste moments: 00:12:35 - 00:13:20 | title" />
-      <button type="button" className={BTN} onClick={add}><Plus size={13} /> Add moments</button>
-      {list.map((m) => (
-        <div key={m.a} className="flex items-center gap-2 text-sm text-ink2">
-          <a className={BTN} href={`#editor/${own}/${Math.floor(m.a) + 1}`}>Edit</a>
-          <span className="grow">{hms(m.a)} to {hms(m.b)}: {m.title}</span>
-          <button type="button" className={BIN} aria-label={`Remove ${m.title}`} onClick={() => keep(list.filter((x) => x !== m))}><Trash2 size={14} /></button>
-        </div>
-      ))}
-    </div>
-  )
-}
-
 export default function App() {
   const [loggedIn, setLoggedIn] = useState(true)
   const [hash, setHash] = useState(window.location.hash)
@@ -164,7 +97,7 @@ export default function App() {
     return () => window.removeEventListener('hashchange', change)
   }, [])
   useEffect(() => { if (loggedIn) api('/own').then((d) => setItems(d.items), report) }, [loggedIn, report])
-  const pick = (id) => { setOwn(id); write('video', id) }
+  const pick = (id) => { setOwn(id); write('video', id); if (id) window.location.hash = `editor/${id}/0` }
 
   // #editor/<video>/<n>: n is 0 for the whole video, otherwise the moment's start second + 1.
   useEffect(() => {
@@ -200,16 +133,11 @@ export default function App() {
       if (await deleteOwn(own)) { setItems((list) => list.filter((x) => x !== own)); pick('') }
     } catch (err) { report(err) }
   }
-  const transcribing = hash === '#transcribe'
   const current = items?.includes(own) ? own : ''
 
   return (
     <div className="min-h-screen bg-[#0f1012] p-2 font-body text-ink">
       <div className="mx-auto max-w-3xl space-y-2">
-        <nav className="flex gap-2">
-          <a href="#transcribe" className={transcribing ? MAIN : BTN}>Transcribe</a>
-          <a href="#editor" className={transcribing ? BTN : MAIN}>Editor</a>
-        </nav>
         {error && <p className="rounded-lg bg-danger/10 px-3 py-2 text-sm text-danger">{error}</p>}
         <div className={`${CARD} space-y-2 p-3`}>
           <label className={`${BTN} cursor-pointer`}>
@@ -223,9 +151,8 @@ export default function App() {
             </select>
             {current && <button type="button" className={BIN} aria-label="Delete video" onClick={remove}><Trash2 size={16} /></button>}
           </div>
-          {current && <video key={current} src={`/api/own/${current}`} controls preload="metadata" className="aspect-video w-full bg-black" />}
+          {current && <a className={MAIN} href={`#editor/${current}/0`}><Scissors size={16} /> Open in editor</a>}
         </div>
-        {current && <div className={`${CARD} p-3`}>{transcribing ? <Transcribe key={current} own={current} onError={report} /> : <Moments key={current} own={current} onError={report} />}</div>}
         <Storage onError={report} />
       </div>
     </div>
