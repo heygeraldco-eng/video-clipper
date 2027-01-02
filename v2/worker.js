@@ -1,11 +1,11 @@
-// Secrets: APP_PASSWORD, TIGRIS_KEY_ID, TIGRIS_SECRET, BUCKET, GH_TOKEN (Actions: write)
+// Secrets: DASHBOARD_PASSWORD, TIGRIS_KEY_ID, TIGRIS_SECRET, TIGRIS_BUCKET, GITHUB_TOKEN (Actions: write)
 const te = new TextEncoder();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 const enc = s => encodeURIComponent(s).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 const hmac = async (k, d) => crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', k, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), te.encode(d));
 
 async function sign(env, method, key, extra = {}) {
-  const host = `${env.BUCKET}.${env.HOST}`;
+  const host = `${env.TIGRIS_BUCKET}.${env.HOST}`;
   const now = new Date().toISOString().replace(/[-:]|\.\d{3}/g, '');
   const scope = `${now.slice(0, 8)}/auto/s3/aws4_request`;
   const q = { ...extra, 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256', 'X-Amz-Credential': `${env.TIGRIS_KEY_ID}/${scope}`, 'X-Amz-Date': now, 'X-Amz-Expires': '43200', 'X-Amz-SignedHeaders': 'host' };
@@ -39,7 +39,7 @@ async function parts(env, key, uploadId) {
 export default {
   async fetch(req, env) {
     if (new URL(req.url).pathname !== '/api') return env.ASSETS.fetch(req);
-    if (!env.APP_PASSWORD || req.headers.get('x-key') !== env.APP_PASSWORD) return Response.json({ error: 'Wrong password' }, { status: 401 });
+    if (!env.DASHBOARD_PASSWORD || req.headers.get('x-key') !== env.DASHBOARD_PASSWORD) return Response.json({ error: 'Wrong password' }, { status: 401 });
     try {
       const b = await req.json();
       if (b.key && !/^videos\/[a-z0-9]+\/[\w./-]+$/.test(b.key)) throw new Error('Bad key');
@@ -58,8 +58,8 @@ export default {
       else if (b.op === 'url') out.url = await sign(env, 'GET', b.key);
       else if (b.op === 'save') await s3(env, 'PUT', b.key, {}, JSON.stringify(b.data));
       else if (b.op === 'prepare') {
-        const r = await fetch(`https://api.github.com/repos/${env.REPO}/actions/workflows/prepare-v2.yml/dispatches`, {
-          method: 'POST', headers: { Authorization: `Bearer ${env.GH_TOKEN}`, 'User-Agent': 'clipper', Accept: 'application/vnd.github+json' },
+        const r = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}/actions/workflows/prepare-v2.yml/dispatches`, {
+          method: 'POST', headers: { Authorization: `Bearer ${env.GITHUB_TOKEN}`, 'User-Agent': 'clipper', Accept: 'application/vnd.github+json' },
           body: JSON.stringify({ ref: env.BRANCH, inputs: { key: b.key } }) });
         if (!r.ok) throw new Error(`GitHub ${r.status}`);
       }

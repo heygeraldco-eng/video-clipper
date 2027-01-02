@@ -1,3 +1,3 @@
-{ "name": "video-clipper-v2", "main": "worker.js", "compatibility_date": "2026-12-01",
-  "assets": { "directory": "./public" },
-  "vars": { "HOST": "t3.storage.dev", "REPO": "heygeraldco-eng/video-clipper", "BRANCH": "main" } }
+{ "name": "video-clipper", "main": "worker.js", "compatibility_date": "2026-12-21",
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "vars": { "HOST": "t3.storage.dev", "GITHUB_REPO": "heygeraldco-eng/video-clipper", "BRANCH": "main" } }
