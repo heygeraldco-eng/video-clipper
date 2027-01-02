@@ -61,7 +61,7 @@ export function place(list) {
 // Edits saved before the video track existed have one trimmed clip and times in the file's seconds.
 export function normalise(s, jobId, clip) {
   if (s.parts) return { ...s, over: s.over || [], fx: s.fx || [], start: 0, end: totalOf(s.parts, s.over) }
-  const parts = [{ id: 'p0', src: 'main', job: jobId, clip: clip.id, own: clip.own, in: s.start, out: s.end, dur: clip.master_duration, name: 'Clip' }]
+  const parts = [{ id: 'p0', src: 'main', job: jobId, clip: clip.id, own: clip.own, in: s.start, out: s.end, dur: clip.master_duration, name: 'Clip', fill: true }]
   const end = lengthOf(parts)
   const move = (o, sound) => ({ ...o, from: Math.max(0, o.from - s.start), to: Math.min(end, o.to - s.start), ...(sound ? { offset: o.offset + Math.max(0, s.start - o.from) } : {}) })
   return { ...s, parts, over: [], fx: [], start: 0, end, items: s.items.map((o) => move(o)).filter((o) => o.to > o.from), audio: s.audio.map((o) => move(o, true)).filter((o) => o.to > o.from) }

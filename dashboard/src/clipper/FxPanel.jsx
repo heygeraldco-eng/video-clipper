@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Trash2 } from 'lucide-react'
-import { KINDS, COMBOS, TONE_LIST, make } from './fx'
+import { KINDS, TONE_LIST, make } from './fx'
 import { offsets, tracked } from './sequence'
 
 const chip = 'inline-flex items-center justify-center gap-1.5 rounded-md bg-[#1f2125] px-3 py-1.5 text-xs text-ink2 hover:bg-white/10 disabled:opacity-40'
@@ -9,19 +9,15 @@ const title = (t) => <p className="pt-2 text-xs font-semibold text-ink">{t}</p>
 // Where one picture changes to another: joins on the main track and where added videos start.
 const cutsOf = (s) => [...new Set([...offsets(s.parts).slice(1, -1), ...s.over.map((o) => o.from)].map((t) => Math.round(t * 100) / 100))].filter((t) => t > 0.1 && t < s.end - 0.1).sort((a, b) => a - b)
 
-// The whole edit in one tap: full screen, film colour, a slow push on every shot, a transition on every other cut.
-function cinematic(s) {
-  const parts = s.parts.map((p) => ({ ...p, fill: true }))
-  const all = (kind, extra) => ({ ...make(kind, 0, s.end), from: 0, to: s.end, ...extra })
-  const edges = [0, ...cutsOf(s), s.end]
-  const shots = edges.slice(0, -1).map((from, i) => ({ ...make('push', from, s.end), id: `push${i}-${Date.now()}`, from, to: edges[i + 1] }))
-  const kinds = ['whip', 'zoomThrough', 'flashWhite']
-  const joins = cutsOf(s).filter((_, i) => i % 2 === 0).map((c, i) => {
-    const kind = kinds[i % kinds.length]
-    return { ...make(kind, c, s.end), id: `join${i}-${Date.now()}`, k: 0.8 }
-  })
-  return { ...s, parts, fx: insert([], [all('crop'), all('grade', { tone: 'cine' }), all('vignette', { k: 0.35 }), ...shots, ...joins]) }
+// One tap: bright vivid picture, a transition on every cut and a punch-in on every other shot.
+function streamStyle(s) {
+  const edges = [0, ...cutsOf(s), s.end], kinds = ['whip', 'zoomThrough', 'flashWhite']
+  const joins = cutsOf(s).map((c, i) => ({ ...make(kinds[i % 3], c, s.end), id: `join${i}-${Date.now()}`, k: 0.8 }))
+  const punches = edges.slice(0, -1).filter((_, i) => i % 2 === 1).map((from, i) => ({ ...make('punch', from, s.end), id: `punch${i}-${Date.now()}`, k: 0.7 }))
+  const grade = { ...make('grade', 0, s.end), from: 0, to: s.end, tone: 'vivid', k: 0.7 }
+  return { ...s, parts: s.parts.map((p) => ({ ...p, fill: true })), fx: insert([], [grade, ...joins, ...punches]) }
 }
+const USED = ['flashWhite', 'zoomThrough', 'whip', 'punch', 'shake', 'grade', 'emoji', 'label']
 
 // New bars go on the first track where they do not cover another one.
 function insert(list, items) {
@@ -49,19 +45,12 @@ export function FxAdd({ s, setS, now, onPick }) {
         <div key={group} className="space-y-1">
           {title(group)}
           <div className="grid grid-cols-2 gap-1">
-            {Object.entries(KINDS).filter(([, k]) => k.group === group).map(([id, k]) => <button key={id} type="button" className={chip} onClick={() => place(id)}>{k.name}</button>)}
+            {Object.entries(KINDS).filter(([id, k]) => k.group === group && USED.includes(id)).map(([id, k]) => <button key={id} type="button" className={chip} onClick={() => place(id)}>{k.name}</button>)}
           </div>
         </div>
       ))}
-      {title('Templates')}
-      <button type="button" className={`${chip} w-full`} onClick={() => { if (!s.fx?.length || window.confirm('Replace the effects on this video?')) setS(cinematic) }}>Cinematic action</button>
-      <p className="text-xs text-muted">Cut and order your shots on the beat first, then tap. It replaces the current effects.</p>
-      {title('Ready mixes')}
-      <div className="grid gap-1">
-        {COMBOS.map(([name, parts]) => (
-          <button key={name} type="button" className={chip} onClick={() => { const t = now(); add(parts.map(([kind, after, extra]) => ({ ...make(kind, t + after + KINDS[kind].dur * (KINDS[kind].lead || 0), s.end), ...extra }))) }}>{name}</button>
-        ))}
-      </div>
+      <button type="button" className={`${chip} w-full`} onClick={() => { if (!s.fx?.length || window.confirm('Replace the effects on this video?')) setS(streamStyle) }}>Apply stream style</button>
+      <p className="text-xs text-muted">Make your cuts first, then tap.</p>
     </div>
   )
 }

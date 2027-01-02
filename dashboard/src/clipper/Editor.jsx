@@ -31,11 +31,11 @@ function lines(ctx, words, max) {
 }
 
 // Captions come in groups of up to 3 words, split at pauses.
-function groups(words) {
+function groups(words, most = 3) {
   const out = []
   for (const w of words) {
     const g = out[out.length - 1]
-    const auto = g && g.length < 3 && w.start - g[g.length - 1].end < 0.6 && !/[.?!]$/.test(g[g.length - 1].word)
+    const auto = g && g.length < most && w.start - g[g.length - 1].end < 0.6 && !/[.?!]$/.test(g[g.length - 1].word)
     if (g && w.br !== true && (w.br === false || auto)) g.push(w)
     else out.push([w])
   }
@@ -46,7 +46,7 @@ function groups(words) {
 const HOOKS = { white: ['#fff', '#111'], black: ['#111', '#fff'], yellow: ['#ffe600', '#111'], red: ['#e11d48', '#fff'], outline: [null, '#fff'] }
 
 // Caption styles. A line can override any of these; the override lives on its words (w.cap).
-export const PRESETS = { classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70, ink: '#ffffff', colour: '#ffe600', glow: 0 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50, ink: '#ffffff', colour: '#ffffff', glow: 0 }, reveal: { name: 'Word reveal', font: 'Inter', size: 72, y: 88, ink: '#ffffff', colour: '#ffffff', glow: 0 }, spaced: { name: 'Spaced type', font: 'Inter', size: 88, y: 58, ink: '#ffffff', colour: '#ffffff', glow: 0 }, boxes: { name: 'Red & yellow', font: 'Jost', size: 56, y: 57, ink: '#ffffff', colour: '#e8402a', glow: 0, x: 5 }, yellow: { name: 'Clean yellow', font: 'Montserrat', size: 50, y: 67, ink: '#ffe62e', colour: '#ffffff', glow: 0 }, glow: { name: 'Soft glow', font: 'Inter', size: 64, y: 64, ink: '#ffffff', colour: '#f2a47f', glow: 1 }, glowpop: { name: 'Glow highlight', font: 'Montserrat', size: 72, y: 68, ink: '#ffffff', colour: '#ffe600', glow: 1 } }
+export const PRESETS = { stream: { name: 'Stream', font: 'Jost', size: 62, y: 50, ink: '#ffffff', colour: '#ffe600', glow: 1 }, classic: { name: 'Classic', font: 'Montserrat', size: 76, y: 70, ink: '#ffffff', colour: '#ffe600', glow: 0 }, invert: { name: 'Big invert', font: 'Anton', size: 210, y: 50, ink: '#ffffff', colour: '#ffffff', glow: 0 }, reveal: { name: 'Word reveal', font: 'Inter', size: 72, y: 88, ink: '#ffffff', colour: '#ffffff', glow: 0 }, spaced: { name: 'Spaced type', font: 'Inter', size: 88, y: 58, ink: '#ffffff', colour: '#ffffff', glow: 0 }, boxes: { name: 'Red & yellow', font: 'Jost', size: 56, y: 57, ink: '#ffffff', colour: '#e8402a', glow: 0, x: 5 }, yellow: { name: 'Clean yellow', font: 'Montserrat', size: 50, y: 67, ink: '#ffe62e', colour: '#ffffff', glow: 0 }, glow: { name: 'Soft glow', font: 'Inter', size: 64, y: 64, ink: '#ffffff', colour: '#f2a47f', glow: 1 }, glowpop: { name: 'Glow highlight', font: 'Montserrat', size: 72, y: 68, ink: '#ffffff', colour: '#ffe600', glow: 1 } }
 const capStyle = (s, g) => ({ ...s, ...g[0].cap })
 const inkOf = (c) => c.ink || '#fff'
 const hiOf = (c, old) => (c.ink ? c.colour : old)   // edits saved before this keep their look
@@ -259,6 +259,59 @@ function spacedWord(ctx, t, c, g) {
   ctx.restore()
 }
 
+const CYCLE = ['#ffe600', '#27ff3c', '#ff2a2a', '#d23cff', '#2fc4ff']
+// The stream style: capitals, first row glowing in a colour that changes each line, second row white.
+function streamLine(ctx, t, c, g, i, own) {
+  const colour = own || CYCLE[i % CYCLE.length]
+  const cut = g.length > 3 ? Math.ceil(g.length / 2) : g.length
+  const rows = [g.slice(0, cut), g.slice(cut)].filter((r) => r.length)
+  ctx.save()
+  ctx.textAlign = 'left'; ctx.textBaseline = 'middle'
+  rows.forEach((row, r) => {
+    const words = row.map((w) => w.word.toUpperCase())
+    ctx.font = font(c.font, c.size)
+    const size = Math.min(c.size, (c.size * (W - 120)) / ctx.measureText(words.join(' ')).width)
+    ctx.font = font(c.font, size)
+    let x = (W * c.x) / 100 - ctx.measureText(words.join(' ')).width / 2
+    const y = (H * c.y) / 100 + (r - (rows.length - 1) / 2) * c.size * 1.08
+    row.forEach((w, n) => {
+      if (t >= w.start) {
+        const ink = c.em !== undefined ? (w.n === c.em ? colour : '#fff') : r ? '#fff' : colour
+        ctx.globalAlpha = t >= w.start + GLOW[1] ? 1 : t >= w.start + GLOW[0] ? 0.7 : 0.35
+        ctx.fillStyle = ink; ctx.shadowColor = ink; ctx.shadowBlur = 30 * (c.glow ?? 1)
+        ctx.fillText(words[n], x, y); ctx.fillText(words[n], x, y)
+        ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = 6; ctx.fillText(words[n], x, y)
+      }
+      x += ctx.measureText(words[n] + ' ').width
+    })
+  })
+  ctx.restore()
+}
+const ENDING = 3   // seconds the end card stays
+// Film lines, watermark and end card. Returns true while the end card is up.
+function extras(ctx, t, s) {
+  ctx.save()
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+  const ending = !!s.endText && t >= s.end - ENDING
+  if (s.film) {
+    ctx.fillStyle = 'rgba(255,255,255,.35)'
+    ctx.fillRect(W * 0.18, 0, 2, H); ctx.fillRect(W * 0.81, 0, 1, H)
+  }
+  if (s.film || ending) {
+    ctx.fillStyle = 'rgba(255,255,255,.7)'
+    for (let n = 0; n < (ending ? 90 : 25); n++) { ctx.beginPath(); ctx.arc((n * 397) % W, (n * 883) % H, 1 + (n % 3), 0, 7); ctx.fill() }
+  }
+  if (s.mark) { ctx.font = 'italic 800 34px "Jost"'; ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.fillText(s.mark.toUpperCase(), W / 2, H * 0.92) }
+  if (ending) {
+    ctx.font = '190px sans-serif'; ctx.fillStyle = '#fff'; ctx.fillText(s.endEmoji || '❤️', W / 2, H * 0.52)
+    ctx.font = font('Jost', 72); ctx.fillStyle = '#27ff3c'; ctx.shadowColor = '#27ff3c'; ctx.shadowBlur = 40
+    const words = s.endText.toUpperCase()
+    ctx.fillText(words, W / 2, H * 0.65, W - 100); ctx.fillText(words, W / 2, H * 0.65, W - 100)
+  }
+  ctx.restore()
+  return ending
+}
+
 function draw(ctx, t, s, caps, imgs, video) {
   H = heightOf(s)
   ctx.clearRect(0, 0, W, ctx.canvas.height)
@@ -296,13 +349,14 @@ function draw(ctx, t, s, caps, imgs, video) {
   if (s.hook.trim() && t >= s.hookStart && t < s.hookStart + s.hookSecs) {
     text(s.hook.trim().split(/\s+/).map((word) => ({ word })), s.hookSize, H * s.hookY / 100, () => HOOKS[s.hookStyle][1], HOOKS[s.hookStyle][0])
   }
-  if (!s.subs) return
+  if (extras(ctx, t, s) || !s.subs) return
   for (const layer of TRACKS) {
   const own = caps.filter((g) => (g[0].layer || 0) === layer)
   const i = lineAt(own, t)
   if (i < 0) continue
   const c = capStyle(s, own[i])
-  if (c.preset === 'invert') invertWord(ctx, t, c, own[i], video)
+  if (c.preset === 'stream') streamLine(ctx, t, c, own[i], i, own[i][0].cap?.colour)
+  else if (c.preset === 'invert') invertWord(ctx, t, c, own[i], video)
   else if (c.preset === 'reveal') revealLine(ctx, t, c, own[i])
   else if (c.preset === 'spaced') spacedWord(ctx, t, c, own[i])
   else if (c.preset === 'boxes') boxLine(ctx, t, c, own[i])
@@ -329,8 +383,8 @@ export function loadImage(id) {
   img.ready.catch(() => { delete IMGS[id] })
   return img.ready
 }
-export const defaultsFor = (clip) => ({ shape: clip.shape, start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0, hookStyle: 'white',
-  items: [], audio: [], orig: 1, sync: 0, subs: true, preset: 'classic', x: 50, y: 70, size: 76, colour: '#ffe600', font: 'Montserrat' })
+export const defaultsFor = (clip) => ({ mark: '', film: true, endText: '', endEmoji: '❤️', shape: '3:4', start: clip.in, end: clip.out, hook: clip.hooks?.[0] || '', hookY: 14, hookSize: 62, hookSecs: 4, hookStart: 0, hookStyle: 'white',
+  items: [], audio: [], orig: 1, sync: 0, subs: true, preset: 'stream', x: 50, y: 50, size: 62, glow: 1, colour: '#ffe600', font: 'Montserrat' })
 // The parts of an edit that make up a Look (style and position only, never text or timing of your own content).
 export const LOOK_KEYS = ['preset', 'x', 'font', 'size', 'y', 'colour', 'ink', 'glow', 'subs', 'hookStyle', 'hookY', 'hookSize', 'hookSecs', 'hookStart']
 export const pickLook = (s) => Object.fromEntries(LOOK_KEYS.map((k) => [k, s[k]]))
@@ -343,7 +397,7 @@ const layerCaps = (s, words, layer) => {
   return shown.flatMap(([p, start]) => groups(words.map((w, n) => ({ ...w, n, start: w.start / (p.speed || 1), end: w.end / (p.speed || 1) }))
     .filter((w) => (w.src || 'main') === p.src && (w.layer || 0) === layer && w.word.trim() && (w.start + w.end) / 2 >= p.in && (w.start + w.end) / 2 < p.out)
     .sort((a, b) => a.start - b.start)
-    .map((w) => ({ ...w, word: w.word.trim(), max: p.dur, start: start + Math.max(0, w.start - p.in), end: start + Math.min(w.end, p.out) - p.in }))).sort((a, b) => a[0].start - b[0].start).filter((g) => !covered(g, p.track || 0)))
+    .map((w) => ({ ...w, word: w.word.trim(), max: p.dur, start: start + Math.max(0, w.start - p.in), end: start + Math.min(w.end, p.out) - p.in })), s.preset === 'stream' ? 6 : 3).sort((a, b) => a[0].start - b[0].start).filter((g) => !covered(g, p.track || 0)))
     .sort((a, b) => a[0].start - b[0].start)
 }
 
@@ -374,8 +428,8 @@ export async function renderStart(jobId, clip, edit, words, say) {
   const length = s.end - s.start
   // The export takes up to 900 pictures. Long clips drop the in-between animation steps.
   const tidy = (list) => [...new Set(list.filter((t) => t >= 0 && t <= length).map((t) => Math.round(t * 1000) / 1000))].sort((a, b) => a - b)
-  const base = [0, length, ...s.fx.filter(isSticker).flatMap((f) => [f.from, f.to]), s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
-  const moving = caps.flatMap((g) => g.flatMap((w) => ({ reveal: [POP], spaced: TYPE, boxes: [POP], glow: GLOW }[capStyle(s, g).preset] || []).map((d) => w.start + d))).concat(textMarks(s), stickerMarks(s.fx))
+  const base = [0, length, length - ENDING, ...s.fx.filter(isSticker).flatMap((f) => [f.from, f.to]), s.hookStart, s.hookStart + s.hookSecs, ...s.items.flatMap((it) => [it.from - s.start, it.to - s.start]), ...caps.flatMap((g) => [...g.flatMap((w) => [w.start, w.end]), g[g.length - 1].end + 0.3])]
+  const moving = caps.flatMap((g) => g.flatMap((w) => ({ reveal: [POP], spaced: TYPE, boxes: [POP], glow: GLOW, stream: GLOW }[capStyle(s, g).preset] || []).map((d) => w.start + d))).concat(textMarks(s), stickerMarks(s.fx))
   let marks = tidy([...base, ...moving])
   if (marks.length > 901) marks = tidy(base)
   const durations = marks.slice(1).map((t, i) => Math.round((t - marks[i]) * 1000) / 1000)
@@ -484,7 +538,7 @@ export default function Editor({ jobId, clip }) {
   }
   useEffect(() => {
     call(path).then(({ edit }) => {
-      const next = { s: normalise({ ...defaultsFor(clip), ...edit?.s }, jobId, clip), words: edit?.words?.length ? edit.words : words }
+      const next = { s: normalise({ ...defaultsFor(clip), ...edit?.s, ...(edit?.s && edit.s.mark === undefined ? { preset: 'stream', x: 50, y: 50, size: 62, glow: 1, shape: '3:4' } : {}) }, jobId, clip), words: edit?.words?.length ? edit.words : words }
       setS(next.s); setWords(next.words)
       hist.current = { list: [JSON.stringify(next)], i: 0 }
       loaded.current = true; setSaved('saved')
@@ -846,7 +900,7 @@ export default function Editor({ jobId, clip }) {
   const field = 'w-full rounded-lg border border-[#2a2d32] bg-[#1f2125] px-2 py-1.5 text-sm text-ink outline-none focus:border-brass'
   const chip = 'inline-flex items-center justify-center gap-1.5 rounded-md bg-[#1f2125] px-3 py-1.5 text-xs text-ink2 hover:bg-white/10 disabled:opacity-40'
   const cap = (t) => <p className="pt-2 text-xs font-semibold text-ink">{t}</p>
-  const TOOLS = [...(clip.own ? [['moments', 'Moments', Scissors]] : []), ['clip', 'Video', Scissors], ['media', 'Media', ImageIcon], ['audio', 'Audio', Music], ['text', 'Text', Type], ['subs', 'Captions', Subtitles], ['hook', 'Hook', Zap], ['fx', 'Effects', Wand2], ['looks', 'Looks', Sparkles]]
+  const TOOLS = [...(clip.own ? [['moments', 'Moments', Scissors]] : []), ['clip', 'Video', Scissors], ['subs', 'Captions', Subtitles], ['fx', 'Effects', Wand2], ['audio', 'Audio', Music]]
   const pick = (id) => { setTool(id); setSheet(true) }
   const select = (id, itemId) => () => { setTool(id); if (itemId) setPicked(itemId) }
   const togglePlay = () => {
@@ -932,6 +986,11 @@ export default function Editor({ jobId, clip }) {
         {itemList('text', (it) => it.text)}
       </>)}
       {tool === 'subs' && (<>
+        {[['mark', 'Watermark'], ['endText', 'End card words (last 3 seconds)'], ['endEmoji', 'End card emoji']].map(([key, label]) => (
+          <label key={key} className="block text-xs text-ink2">{label}
+            <input className="mt-1 w-full rounded-md bg-[#1f2125] px-2 py-1 text-sm text-ink" value={s[key] || ''} onChange={(ev) => setS((p) => ({ ...p, [key]: ev.target.value }))} />
+          </label>))}
+        <label className="flex items-center gap-2 text-xs text-ink2"><input type="checkbox" checked={!!s.film} onChange={(ev) => setS((p) => ({ ...p, film: ev.target.checked }))} /> Film lines and dust</label>
         {cap('Lines')}
         <p className="text-xs text-muted">✂ starts a new line at that word. ⤒ joins a line to the one above. Drag the green bars on the timeline to retime.</p>
         {captions().map((g, i) => (
@@ -1060,7 +1119,7 @@ export default function Editor({ jobId, clip }) {
         {scope === 'line' && <p className="text-xs text-muted">{line ? `Editing: ${line.map((w) => w.word).join(' ')}` : 'Tap a caption to style just that line. Until then, changes apply to all.'}</p>}
         {cap('Style')}
         <div className="grid grid-cols-2 gap-2">
-          {Object.entries(PRESETS).map(([id, p]) => (
+          {Object.entries(PRESETS).filter(([id]) => id === 'stream').map(([id, p]) => (
             <button key={id} type="button" onClick={() => pickPreset(id)} style={{ fontFamily: p.font }}
               className={`rounded-lg bg-black py-3 text-sm ${id === 'invert' ? 'uppercase text-sky-200' : 'text-ink'} ${cs.preset === id ? 'ring-1 ring-brass' : ''}`}>{p.name}</button>
           ))}
