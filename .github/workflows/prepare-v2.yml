@@ -1,0 +1,33 @@
+name: prepare-v2
+on:
+  workflow_dispatch:
+    inputs:
+      key: { required: true, type: string }
+env:
+  KEY: ${{ inputs.key }}
+  BUCKET: ${{ secrets.TIGRIS_BUCKET }}
+  AWS_ACCESS_KEY_ID: ${{ secrets.TIGRIS_KEY_ID }}
+  AWS_SECRET_ACCESS_KEY: ${{ secrets.TIGRIS_SECRET }}
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs: { hours: "${{ steps.p.outputs.hours }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: which ffprobe || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - run: pip install boto3
+      - id: p
+        run: python v2/prepare.py plan
+  hour:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix: { hour: "${{ fromJSON(needs.plan.outputs.hours) }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - run: which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - run: pip install boto3 faster-whisper
+      - run: python v2/prepare.py hour ${{ matrix.hour }}
