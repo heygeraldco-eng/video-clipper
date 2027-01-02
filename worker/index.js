@@ -36,7 +36,7 @@ async function github(env, path, init = {}) {
 async function list(env, prefix, delimiter) {
   const query = { 'list-type': '2', prefix, ...(delimiter ? { delimiter } : {}) };
   const r = await fetch(await presign(env, 'GET', '', { query }));
-  if (!r.ok) throw new Error(`Storage said ${r.status}. Check the B2 secrets.`);
+  if (!r.ok) throw new Error(`Storage said ${r.status}. Check the TIGRIS secrets.`);
   const xml = await r.text();
   const re = delimiter ? /<CommonPrefixes>\s*<Prefix>([^<]+)<\/Prefix>/g : /<Key>([^<]+)<\/Key>/g;
   return [...xml.matchAll(re)].map((m) => m[1]);
@@ -52,12 +52,12 @@ async function readJson(env, key) {
 // A Worker may make only 50 requests at a time: work stops at the budget and the dashboard asks again.
 async function versions(env, prefix, tigris = false) {
   const t = tigris || (!!env.ASSETS_BUCKET && prefix.startsWith('assets/'));
-  const query = t ? { 'list-type': '2', prefix } : { versions: '', prefix };
+  const query = { 'list-type': '2', prefix };
   const r = await fetch(await presign(env, 'GET', '', { query, tigris: t }));
-  if (!r.ok) throw new Error(`Listing ${t ? 'Tigris' : 'B2'} failed (${r.status})`);
+  if (!r.ok) throw new Error(`Listing storage failed (${r.status})`);
   return [...(await r.text()).matchAll(/<(Contents|Version|DeleteMarker)>([\s\S]*?)<\/\1>/g)].map(([, kind, x]) => {
     const tag = (n) => new RegExp(`<${n}>([^<]*)</${n}>`).exec(x)?.[1];
-    return { key: tag('Key'), version: tag('VersionId'), latest: tag('IsLatest') === 'true', marker: kind === 'DeleteMarker', size: Number(tag('Size') || 0), tigris: t };
+    return { key: tag('Key'), version: tag('VersionId'), latest: true, marker: kind === 'DeleteMarker', size: Number(tag('Size') || 0), tigris: t };
   });
 }
 async function erase(env, files, budget) {
@@ -205,7 +205,7 @@ async function jobDetail(env, id) {
 async function api(request, env, url) {
   const path = url.pathname.slice('/api'.length);
   const method = request.method;
-  const needed = ['DASHBOARD_PASSWORD', 'GITHUB_TOKEN', 'B2_KEY_ID', 'B2_APPLICATION_KEY', 'B2_BUCKET', 'B2_ENDPOINT'];
+  const needed = ['DASHBOARD_PASSWORD', 'GITHUB_TOKEN', 'TIGRIS_KEY_ID', 'TIGRIS_SECRET', 'TIGRIS_BUCKET'];
   const missing = needed.filter((n) => !env[n]);
   if (missing.length) return fail(500, `Missing Worker secrets: ${missing.join(', ')}`);
 
