@@ -22,21 +22,60 @@ jobs:
     steps:
       - run: aws configure set default.s3.addressing_style virtual
 
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
       - uses: actions/cache@v4
         with:
           path: ~/.cache/huggingface
           key: hf-faster-whisper-small-v1
+
       - name: Transcribe
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
-          pip install -q faster-whisper==1.2.1 av==18.1.1   # pinned: PyAV 19 breaks faster-whisper
+          python3 -c "import requests" || pip install -q requests
           aws s3 cp "s3://$BUCKET/own/$ID.mp4" in.mp4 --endpoint-url "$ENDPOINT"
-          python - <<'PY'
-          import json
-          from faster_whisper import WhisperModel
-          segments, _ = WhisperModel("small", device="cpu", compute_type="int8").transcribe("in.mp4", word_timestamps=True, vad_filter=True)
-          words = [{"word": w.word.strip(), "start": round(w.start, 3), "end": round(w.end, 3)} for s in segments for w in s.words]
+          cat > t.py <<'PY'
+          import glob, json, os, subprocess, sys, time
+          import requests
+
+          KEY = os.environ.get("GROQ_API_KEY", "").strip()
+          subprocess.run(["ffmpeg", "-v", "error", "-i", "in.mp4", "-vn", "-ac", "1", "-ar", "16000", "-b:a", "32k",
+                          "-f", "segment", "-segment_time", "600", "c%04d.mp3"], check=True)
+          model = None
+
+          def local(path):
+              global model
+              if model is None:
+                  subprocess.run([sys.executable, "-m", "pip", "install", "-q", "faster-whisper==1.2.1", "av==18.1.1"], check=True)
+                  from faster_whisper import BatchedInferencePipeline, WhisperModel
+                  model = BatchedInferencePipeline(WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=os.cpu_count()))
+              segments, _ = model.transcribe(path, word_timestamps=True, batch_size=8)
+              return [{"word": w.word, "start": w.start, "end": w.end} for s in segments for w in s.words]
+
+          def groq(path):
+              global KEY
+              for attempt in range(6):
+                  with open(path, "rb") as f:
+                      r = requests.post("https://api.groq.com/openai/v1/audio/transcriptions",
+                          headers={"Authorization": f"Bearer {KEY}"}, files={"file": (path, f, "audio/mpeg")},
+                          data={"model": "whisper-large-v3-turbo", "response_format": "verbose_json",
+                                "timestamp_granularities[]": "word"}, timeout=300)
+                  if r.ok:
+                      return r.json().get("words") or []
+                  wait = float(r.headers.get("retry-after", 20))
+                  print(f"Groq answered {r.status_code}", flush=True)
+                  if r.status_code not in (429, 500, 502, 503) or wait > 600:
+                      break
+                  time.sleep(wait + 1)
+              print("Switching to the model on this runner", flush=True)
+              KEY = ""
+              return local(path)
+
+          words = []
+          for n, path in enumerate(sorted(glob.glob("c*.mp3"))):
+              for w in (groq(path) if KEY else local(path)):
+                  words.append({"word": w["word"].strip(), "start": round(w["start"] + n * 600, 3), "end": round(w["end"] + n * 600, 3)})
+              print(f"Done {(n + 1) * 10} minutes", flush=True)
           json.dump({"words": words}, open("words.json", "w"))
           PY
+          python3 t.py
           aws s3 cp words.json "s3://$BUCKET/own/$ID.json" --endpoint-url "$ENDPOINT"
